@@ -3,10 +3,15 @@
 DOMAIN = "gw3_btproxy"
 
 CONF_ZIGBEE_ROUTER = "zigbee_router"  # option: keep the gateway's Zigbee chip running as a router
-CONF_ZIGBEE_IEEE = "zigbee_ieee"  # data: the Zigbee chip's IEEE address, which links this device to ZHA's
+CONF_ZIGBEE_IEEE = "zigbee_ieee"  # data: links this device to the Zigbee backend's device for the chip
+CONF_ZIGBEE_BACKEND = "zigbee_backend"  # option: zha (default, for existing entries) or z2m
+CONF_Z2M_BASE_TOPIC = "z2m_base_topic"  # option: Zigbee2MQTT mqtt.base_topic
+BACKEND_ZHA = "zha"
+BACKEND_Z2M = "z2m"
+DEFAULT_Z2M_BASE_TOPIC = "zigbee2mqtt"
 
 API_PORT = 6053  # ESPHome native API of gw3-btproxy
-ZIGBEE_PORT = 8888  # openmiio_agent serves the Zigbee chip here in ZHA mode
+ZIGBEE_PORT = 8888  # openmiio_agent serves the Zigbee chip here
 
 # Only this model is tested: the proxy, the GPIO31 chip reset and the boot hook are specific to its hardware
 # and firmware. Other gateways the Xiaomi Gateway 3 integration supports may differ, so they are refused.

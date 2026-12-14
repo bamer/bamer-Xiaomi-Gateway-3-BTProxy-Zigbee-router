@@ -17,7 +17,7 @@ class GatewayEntity(CoordinatorEntity[GatewayCoordinator]):
         entry = coordinator.entry
         self._attr_unique_id = f"{entry.unique_id}_{key}"
         self._attr_translation_key = key
-        # the same connections as the Xiaomi Gateway 3 integration's device (mac) and ZHA's (zigbee) link them
+        # the same connections as the Xiaomi Gateway 3 device (mac) and the Zigbee backend's device link them
         connections = {(CONNECTION_NETWORK_MAC, entry.unique_id)}
         if ieee := entry.data.get(CONF_ZIGBEE_IEEE):
             connections.add((CONNECTION_ZIGBEE, ieee))

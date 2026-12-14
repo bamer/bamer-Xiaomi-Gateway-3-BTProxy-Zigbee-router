@@ -38,6 +38,8 @@ jobs:
         with:
           go-version-file: btproxy/go.mod
           cache-dependency-path: btproxy/go.sum
+      - name: Test the Home Assistant bridge clients
+        run: python3 -m unittest discover -s tests -v
       - name: Test
         working-directory: btproxy
         run: |

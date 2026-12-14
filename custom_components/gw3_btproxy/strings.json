@@ -19,6 +19,22 @@
       "already_configured": "This gateway is already set up."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Zigbee router backend",
+        "description": "Choose the Zigbee network the gateway joins. Existing setups use ZHA. Zigbee2MQTT requires Home Assistant's MQTT integration and advanced.enable_external_js for its LED/button definition. Turn the router off before changing backend.",
+        "data": {
+          "zigbee_backend": "Backend (zha or z2m)",
+          "z2m_base_topic": "Zigbee2MQTT base topic"
+        }
+      }
+    },
+    "error": {
+      "router_enabled": "Turn the Zigbee router off before changing backend.",
+      "invalid_base_topic": "Enter a non-empty MQTT base topic without wildcards."
+    }
+  },
   "entity": {
     "switch": {
       "bluetooth_proxy": {

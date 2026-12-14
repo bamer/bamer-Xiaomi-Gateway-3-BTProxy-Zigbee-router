@@ -1,7 +1,7 @@
 package main
 
-// "gw3-btproxy zigbee": the host of the gateway's Zigbee chip while it is a router in the ZHA network. It brings the
-// stored network up (every connection to the chip resets it), adds two endpoints and answers them, so ZHA sees a
+// "gw3-btproxy zigbee": the host of the gateway's Zigbee chip while it is a router in a ZHA/Z2M network. It brings the
+// stored network up (every connection to the chip resets it), adds two endpoints and answers them, so the backend sees a
 // named, online device:
 //
 //	endpoint 1, Color Dimmable Light: the gateway's LED
@@ -92,7 +92,7 @@ func zigbeeMain(args []string) {
 	fs := flag.NewFlagSet("zigbee", flag.ExitOnError)
 	addr := fs.String("tcp", "127.0.0.1:8888", "the chip, as openmiio_agent serves it")
 	status := fs.String("status", "/tmp/gw3-zigbee.status", "status file for the integration")
-	epid := fs.String("epid", "", "extended PAN id the chip must route for (aa:bb:..), as ZHA has it")
+	epid := fs.String("epid", "", "extended PAN id the chip must route for (aa:bb:..), as the backend has it")
 	pan := fs.Int("pan", -1, "PAN id the chip must route for")
 	channel := fs.Int("channel", 0, "channel the chip must route on")
 	button := fs.String("button", "/dev/input/event0", "the gateway's button (empty: none)")
@@ -677,9 +677,9 @@ func (h *zigbeeHost) reportOnOff(on bool) {
 	h.send(zbEndpoint, 0x0000, 1, clOnOff, []byte{0x18, h.nextSeq(), zclReportAttrs, 0x00, 0x00, 0x10, v})
 }
 
-// buttonPressed sends On/Off Toggle (client to server) to the coordinator, which ZHA shows as a zha_event, and to
-// every other device bound to the On/Off cluster of endpoint 1, which works without Home Assistant. (ZHA may bind the
-// cluster to the coordinator itself: that binding is skipped, so ZHA gets the press once.)
+// buttonPressed sends On/Off Toggle (client to server) to the coordinator, which ZHA shows as a zha_event and Z2M as an action, and to
+// every other device bound to the On/Off cluster of endpoint 1, which works without Home Assistant. (The backend may bind the
+// cluster to the coordinator itself: that binding is skipped, so it gets the press once.)
 func (h *zigbeeHost) buttonPressed() {
 	zcl := []byte{0x01, h.nextSeq(), 0x02} // cluster-specific, client to server, Toggle
 	logf("zigbee: button pressed: Toggle")

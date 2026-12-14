@@ -42,21 +42,34 @@ The integration's device "Xiaomi Gateway 3 radios" has the gateway's MAC address
 chip's Zigbee address as connections. Home Assistant links it by them with the Xiaomi Gateway 3 integration's device
 and with ZHA's.
 
+## The router in Zigbee2MQTT
+
+Select **z2m** on the integration's **Configure** page and enter Zigbee2MQTT's MQTT base topic (default
+`zigbee2mqtt`). The integration reads the retained `<base>/bridge/info` for the channel, PAN ID and extended PAN ID,
+and uses the bridge request/response API for pairing and re-interviews. Every request is correlated with its response;
+a publish that Zigbee2MQTT rejects is not treated as success.
+
+Turning the router on installs `gw3_btproxy.mjs` through `<base>/bridge/request/converter/save`. This defines the
+LED on endpoint 1 (XY colour, no brightness, Identify) and the button on endpoint 2 (`toggle_button` action).
+Zigbee2MQTT 2.11 and later requires `advanced.enable_external_js`; the integration does not weaken that security
+setting itself and does not restart Zigbee2MQTT. The same bundled converter also works for later updates.
+
 ## Going back to the gateway's own Zigbee network
 
-Before the chip first joins ZHA, switching the Zigbee router on saves a backup of the gateway's own Zigbee network
-(zigpy open coordinator format, with the network key and the device list) to `/config/.storage/gw3_btproxy/`.
+Before the chip first joins ZHA or Zigbee2MQTT, switching the Zigbee router on saves a backup of the gateway's own
+Zigbee network (zigpy open coordinator format, with the network key and the device list) to
+`/config/.storage/gw3_btproxy/`.
 The backup is read back and checked (same chip, same network, a network key) before anything else happens; if it
-fails, the chip does not join. Switching it off leaves ZHA, writes the newest backup of that chip back into it and
+fails, the chip does not join. Switching it off leaves the selected backend, writes the newest backup of that chip back into it and
 restarts `openmiio_agent`, which starts Xiaomi's Zigbee app again. If your config folder is in git, ignore that
 folder: the backups hold the network key (the files are readable by their owner only).
 
-Safety checks: the switch refuses when ZHA uses this chip as its own radio, and does nothing when it is already
-off. If the chip joined ZHA with version 0.2.x, there is no backup: switching off then leaves it with no network
+Safety checks: the switch refuses when the selected backend uses this chip as its own radio, and does nothing when it is already
+off. If the chip joined with version 0.2.x, there is no backup: switching off then leaves it with no network
 (a notification says so), and its devices must be paired again in Mi Home.
 
-Before removing the integration, switch the Zigbee router off: otherwise the chip stays a ZHA router that nothing
-brings back after the next gateway reboot.
+Before removing the integration, switch the Zigbee router off: otherwise the chip stays a router in that network and nothing
+brings it back after the next gateway reboot.
 
 ## Firmwares
 
@@ -82,7 +95,7 @@ If it is too late for that, by hand, over telnet:
 - `sh /data/gw3-btproxy.sh off`: Xiaomi's Bluetooth app (already the case on such a firmware).
 - In `/data/scripts/startup.sh`, remove the `gw3-btproxy.sh restore` line (or the file, if it holds only this hook;
   it also keeps telnet open).
-- Zigbee: the chip stays a router in your ZHA network. Remove the gateway from ZHA's devices. Its own network is
+- Zigbee: the chip stays a router in your ZHA/Z2M network. Remove the gateway from that backend's devices. Its own network is
   not restored by that: it is in the backup in `/config/.storage/gw3_btproxy/` (restore it with zigpy-cli, or
   install a tested firmware and use the switch); then restart the gateway, so Xiaomi's Zigbee app runs again.
   Without the backup, the gateway's own Zigbee devices need pairing again.
@@ -131,13 +144,13 @@ stack profile 2 and security level 5 set first (otherwise it answers NOT_JOINED)
   two endpoints and answers them: 1 the LED (Basic, Identify, On/Off, Level Control, Color Control), 2 the button
   (an On/Off client, on its own endpoint marked as a switch: on the light's endpoint ZHA adds an "Opening" sensor
   for it). It first checks that the chip
-  is a router in ZHA's network (the integration passes the extended PAN ID, PAN ID and channel); otherwise it resets
+  is a router in the selected network (the integration passes the extended PAN ID, PAN ID and channel); otherwise it resets
   the chip and gives up. When its connection drops (openmiio_agent restarted), it connects again by itself. It uses
   about 3.3 MB of RAM. `gateway/gw3-zigbee.sh start|stop|status` runs it (`agent` starts openmiio_agent); its log
   goes to syslog (`<ZB>`).
 - **The integration**, with `bellows` (the library ZHA uses for these chips), to join, leave, back up and restore.
-  It stops the host first. Joining uses the well-known default trust center link key (`ZigBeeAlliance09`), as ZHA
-  expects.
+  It stops the host first. Joining uses the well-known default trust center link key (`ZigBeeAlliance09`), as ZHA and
+  Zigbee2MQTT expect.
 
 While nobody is connected, the chip keeps routing. After a gateway reboot the integration starts openmiio_agent and
 the host again within ~2 minutes (it needs Home Assistant and telnet for that).

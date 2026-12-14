@@ -1,4 +1,4 @@
-"""Switches: Bluetooth proxy (gw3-btproxy vs Xiaomi's BT app) and Zigbee router (ZHA router vs the gateway's own network)."""
+"""Switches: Bluetooth proxy and Zigbee router (ZHA/Z2M router vs the gateway's own network)."""
 
 from __future__ import annotations
 
@@ -71,8 +71,8 @@ class BluetoothProxySwitch(GatewayEntity, SwitchEntity):
 
 
 class ZigbeeRouterSwitch(GatewayEntity, SwitchEntity):
-    """On: the gateway's Zigbee chip is a router in the ZHA network, restored after reboots.
-    Off: it leaves the ZHA network and gets its own (Xiaomi) network back from the backup taken before the first join."""
+    """On: the chip is a router in the selected ZHA/Z2M network, restored after reboots.
+    Off: it leaves that network and gets its own (Xiaomi) network back from the pre-join backup."""
 
     _attr_icon = "mdi:router-network"
 

@@ -6,15 +6,30 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST
+from homeassistant.core import callback
 
-from .const import DOMAIN, SUPPORTED_FIRMWARES
+from .const import (
+    BACKEND_ZHA,
+    BACKEND_Z2M,
+    CONF_Z2M_BASE_TOPIC,
+    CONF_ZIGBEE_BACKEND,
+    CONF_ZIGBEE_ROUTER,
+    DEFAULT_Z2M_BASE_TOPIC,
+    DOMAIN,
+    SUPPORTED_FIRMWARES,
+)
 from .gateway import Gateway, GatewayError, UnsupportedFirmware, UnsupportedModel
 
 
 class Gw3BtProxyConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> OptionsFlow:
+        return Gw3BtProxyOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -55,3 +70,36 @@ class Gw3BtProxyConfigFlow(ConfigFlow, domain=DOMAIN):
             if host:
                 return host
         return ""
+
+
+class Gw3BtProxyOptionsFlow(OptionsFlow):
+    """Choose the coordinator backend without changing existing ZHA entries."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        options = self.config_entry.options
+        current = options.get(CONF_ZIGBEE_BACKEND, BACKEND_ZHA)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            backend = user_input[CONF_ZIGBEE_BACKEND]
+            base_topic = user_input[CONF_Z2M_BASE_TOPIC].strip().strip("/")
+            if options.get(CONF_ZIGBEE_ROUTER) and backend != current:
+                errors["base"] = "router_enabled"
+            elif not base_topic or any(c in base_topic for c in ("+", "#", "\x00")):
+                errors[CONF_Z2M_BASE_TOPIC] = "invalid_base_topic"
+            else:
+                return self.async_create_entry(
+                    data={**options, CONF_ZIGBEE_BACKEND: backend, CONF_Z2M_BASE_TOPIC: base_topic}
+                )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_ZIGBEE_BACKEND, default=current): vol.In([BACKEND_ZHA, BACKEND_Z2M]),
+                    vol.Required(
+                        CONF_Z2M_BASE_TOPIC,
+                        default=options.get(CONF_Z2M_BASE_TOPIC, DEFAULT_Z2M_BASE_TOPIC),
+                    ): str,
+                }
+            ),
+            errors=errors,
+        )

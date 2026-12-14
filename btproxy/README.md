@@ -64,8 +64,8 @@ The version reported to Home Assistant comes from the integration's `manifest.js
 ## Zigbee router host
 
 `gw3-btproxy zigbee` is a second mode of the same binary: the host of the gateway's Zigbee chip while it is a
-router in ZHA ([`HOW_IT_WORKS.md`](../HOW_IT_WORKS.md#zigbee) explains why). `../gateway/gw3-zigbee.sh` starts
-and stops it.
+router in ZHA or Zigbee2MQTT ([`HOW_IT_WORKS.md`](../HOW_IT_WORKS.md#zigbee) explains why).
+`../gateway/gw3-zigbee.sh` starts and stops it.
 
 | Flag | Default | |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ and stops it.
 | `-v` | off | debug logging (every ZCL frame in and out) |
 
 It gives up (exit code 2) when the chip has no network stored, is not a router, routes for another network, or
-left the network (ZHA removed it); the integration starts it again only after a backoff (4 minutes, doubling up to
+left the network (the backend removed it); the integration starts it again only after a backoff (4 minutes, doubling up to
 an hour). On other errors, also when the chip resets by itself, it connects again after 5 s, doubling up to a
 minute.
 

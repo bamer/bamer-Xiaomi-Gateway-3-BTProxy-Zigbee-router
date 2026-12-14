@@ -1,4 +1,4 @@
-"""Run the gateway's Zigbee chip (EmberZNet NCP, EZSP) as a router in the ZHA network, via bellows.
+"""Run the gateway's Zigbee chip (EmberZNet NCP, EZSP) as a router in a ZHA/Z2M network, via bellows.
 
 Connecting to the chip always resets it. Once joined, it routes on its own; after a reset it needs a
 networkInit, with stack profile 2 and security level 5 set first (otherwise it answers NOT_JOINED).
@@ -235,7 +235,7 @@ def _same_host(a: str, b: str) -> bool:
 
 
 # ---------- backup / restore of the chip's own (Xiaomi) network ----------
-# Before the chip first joins ZHA it is the coordinator of the gateway's own Zigbee network. A zigpy backup of that
+# Before the chip first joins a backend it coordinates the gateway's own Zigbee network. A zigpy backup of that
 # network (open coordinator format, with the network key) is saved as a file; switching the router off writes the
 # newest backup back, so the chip is the coordinator of its old network again.
 

@@ -1,4 +1,4 @@
-module github.com/dbuezas/gw3-btproxy
+module github.com/bamer/bamer-Xiaomi-Gateway-3-BTProxy-Zigbee-router/btproxy
 
 go 1.26.2
 

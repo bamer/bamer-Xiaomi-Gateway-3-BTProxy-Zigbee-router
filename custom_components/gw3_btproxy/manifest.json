@@ -7,7 +7,7 @@
     "zha"
   ],
   "codeowners": [
-    "@dbuezas"
+    "@bamer"
   ],
   "config_flow": true,
   "documentation": "https://github.com/bamer/bamer-Xiaomi-Gateway-3-BTProxy-Zigbee-router",

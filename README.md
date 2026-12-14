@@ -1,6 +1,6 @@
 # Xiaomi Gateway 3: Bluetooth proxy & Zigbee router
 
-[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=dbuezas&repository=Xiaomi-Gateway-3-BTProxy-Zigbee-router&category=integration)
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bamer&repository=bamer-Xiaomi-Gateway-3-BTProxy-Zigbee-router&category=integration)
 
 A Home Assistant integration that puts both radios of a Xiaomi Gateway 3 (ZNDMWG03LM) to work:
 

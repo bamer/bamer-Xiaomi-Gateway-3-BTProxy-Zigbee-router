@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from homeassistant.components import mqtt
+from homeassistant.components.mqtt.client import async_on_subscribe_done
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DEFAULT_Z2M_BASE_TOPIC, ZIGBEE_PORT
@@ -107,10 +108,29 @@ async def _request(hass: HomeAssistant, base_topic: str, endpoint: str, payload:
         if isinstance(response, dict) and response.get("transaction") == transaction and not result.done():
             result.set_result(response)
 
+    response_topic = f"{base_topic}/bridge/response/{endpoint}"
+    subscribed = loop.create_future()
+
+    @callback
+    def subscription_ready() -> None:
+        if not subscribed.done():
+            subscribed.set_result(None)
+
+    # async_subscribe queues the broker subscription behind HA's 100-500 ms debouncer.
+    # Z2M answers in milliseconds, so publishing now would miss every fast response.
+    stop_watching = async_on_subscribe_done(hass, response_topic, 0, subscription_ready)
     try:
-        unsubscribe = await mqtt.async_subscribe(hass, f"{base_topic}/bridge/response/{endpoint}", received, encoding=None)
+        unsubscribe = await mqtt.async_subscribe(hass, response_topic, received, encoding=None)
     except Exception as err:  # noqa: BLE001  HA raises when MQTT is not set up
+        stop_watching()
         raise ZigbeeError("Could not reach Zigbee2MQTT through Home Assistant's MQTT integration") from err
+    try:
+        await asyncio.wait_for(subscribed, RESPONSE_TIMEOUT)
+    except TimeoutError:
+        unsubscribe()
+        raise ZigbeeError(f"MQTT subscription to {response_topic} was not confirmed") from None
+    finally:
+        stop_watching()
     try:
         try:
             await mqtt.async_publish(hass, f"{base_topic}/bridge/request/{endpoint}", json.dumps({**payload, "transaction": transaction}))

@@ -33,6 +33,8 @@ def _load_integration():
     components = ModuleType("homeassistant.components")
     components.__path__ = []
     mqtt = ModuleType("homeassistant.components.mqtt")
+    client = ModuleType("homeassistant.components.mqtt.client")
+    client.async_on_subscribe_done = lambda hass, topic, qos, ready: (ready(), lambda: None)[1]
     components.mqtt = mqtt
     sys.modules.update(
         {
@@ -40,6 +42,7 @@ def _load_integration():
             "homeassistant.core": core,
             "homeassistant.components": components,
             "homeassistant.components.mqtt": mqtt,
+            "homeassistant.components.mqtt.client": client,
         }
     )
     package = ModuleType("gw3_btproxy")
@@ -111,6 +114,38 @@ class RequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published["payload"]["time"], 120)
         self.assertTrue(published["payload"]["transaction"].startswith("gw3-btproxy-"))
         self.assertEqual(unsubscribed, ["zigbee2mqtt/bridge/response/permit_join"])
+
+    async def test_request_waits_for_broker_subscription_confirmation(self):
+        callbacks = {}
+        ready = {}
+        subscription_made = asyncio.Event()
+
+        def on_subscribe_done(hass, topic, qos, callback):
+            ready["callback"] = callback
+            return lambda: None
+
+        async def subscribe(hass, topic, received, encoding=None):
+            callbacks[topic] = received
+            subscription_made.set()
+            return lambda: None
+
+        async def publish(hass, topic, payload):
+            # Regression: Z2M answers immediately; publishing before SUBACK loses the response.
+            assert ready.get("called"), "request published before the response subscription was active"
+            response = {"transaction": json.loads(payload)["transaction"], "status": "ok", "data": {}}
+            callbacks["zigbee2mqtt/bridge/response/permit_join"](SimpleNamespace(payload=json.dumps(response)))
+
+        with (
+            patch.object(z2m, "async_on_subscribe_done", on_subscribe_done),
+            patch.object(mqtt_module, "async_subscribe", subscribe, create=True),
+            patch.object(mqtt_module, "async_publish", publish, create=True),
+        ):
+            task = asyncio.create_task(z2m.permit_join(FakeHass(), 120))
+            await asyncio.wait_for(subscription_made.wait(), 1)
+            self.assertFalse(task.done())
+            ready["called"] = True
+            ready["callback"]()
+            await asyncio.wait_for(task, 1)
 
     async def test_bridge_error_is_not_treated_as_success(self):
         callbacks = {}

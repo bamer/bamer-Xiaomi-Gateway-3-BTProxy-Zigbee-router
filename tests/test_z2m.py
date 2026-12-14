@@ -154,6 +154,12 @@ class RequestTests(unittest.IsolatedAsyncioTestCase):
 
 
 def _load_config_flow():
+    # config_flow imports gateway.py for its exception classes; gateway.py needs aiohttp only
+    # at runtime (its local HTTP server), so a bare stub is enough to import it.
+    aiohttp = ModuleType("aiohttp")
+    aiohttp.web = ModuleType("aiohttp.web")
+    sys.modules.setdefault("aiohttp", aiohttp)
+    sys.modules.setdefault("aiohttp.web", aiohttp.web)
     entries = ModuleType("homeassistant.config_entries")
 
     class ConfigFlow:

@@ -33,8 +33,11 @@ def network_from_info(info: dict[str, Any]) -> Network:
     try:
         raw = info["network"]
         epid = raw["extended_pan_id"]
+        if isinstance(epid, str):
+            # zigbee-herdsman 11.x reports an IEEE-style 0x string; older Z2M reported eight bytes.
+            epid = list(bytes.fromhex(epid.lower().removeprefix("0x")))
         if not isinstance(epid, list) or len(epid) != 8 or any(not isinstance(v, int) or not 0 <= v <= 255 for v in epid):
-            raise ValueError("extended_pan_id must be eight bytes")
+            raise ValueError("extended_pan_id must be an IEEE address or eight bytes")
         return Network(
             channel=int(raw["channel"]),
             pan_id=int(raw["pan_id"]),

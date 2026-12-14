@@ -70,6 +70,13 @@ class NetworkTests(unittest.TestCase):
             zigbee.Network(channel=20, pan_id=0x1A62, extended_pan_id="00:01:02:03:04:05:fe:ff"),
         )
 
+    def test_network_from_current_ieee_string_extended_pan_id(self):
+        info = {"network": {"channel": 21, "pan_id": 123, "extended_pan_id": "0x00124b0009d69f77"}}
+        self.assertEqual(
+            z2m.network_from_info(info),
+            zigbee.Network(channel=21, pan_id=123, extended_pan_id="00:12:4b:00:09:d6:9f:77"),
+        )
+
     def test_network_rejects_a_short_extended_pan_id(self):
         with self.assertRaisesRegex(zigbee.ZigbeeError, "invalid network information"):
             z2m.network_from_info({"network": {"channel": 11, "pan_id": 1, "extended_pan_id": [1, 2]}})

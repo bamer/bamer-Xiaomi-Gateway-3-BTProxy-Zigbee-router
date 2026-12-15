@@ -9,7 +9,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = ROOT / "custom_components" / "gw3_btproxy"
@@ -93,6 +93,12 @@ class NetworkTests(unittest.TestCase):
 
 
 class RequestTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reinterview_uses_z2m_ieee_format(self):
+        hass = FakeHass()
+        with patch.object(z2m, "_request", new=AsyncMock(return_value={})) as request:
+            await z2m.reinterview(hass, "b4:e3:f9:ff:fe:9a:ca:50")
+        request.assert_awaited_once_with(hass, "zigbee2mqtt", "device/interview", {"id": "0xb4e3f9fffe9aca50"})
+
     async def test_permit_join_waits_for_the_matching_response(self):
         callbacks = {}
         published = {}

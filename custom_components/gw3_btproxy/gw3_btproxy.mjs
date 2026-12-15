@@ -6,6 +6,7 @@ export default {
     model: "ZNDMWG03LM",
     vendor: "Xiaomi",
     description: "Xiaomi Gateway 3 LED and button, hosted by gw3-btproxy",
+    icon: "https://raw.githubusercontent.com/bamer/bamer-Xiaomi-Gateway-3-BTProxy-Zigbee-router/main/assets/xiaomi-gateway-3.jpg",
     extend: [
         deviceEndpoints({endpoints: {led: 1, button: 2}}),
         light({

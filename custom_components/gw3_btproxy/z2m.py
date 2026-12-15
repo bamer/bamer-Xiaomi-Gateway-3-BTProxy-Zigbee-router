@@ -155,7 +155,9 @@ async def permit_join(hass: HomeAssistant, seconds: int, base_topic: str = DEFAU
 
 
 async def reinterview(hass: HomeAssistant, ieee: str, base_topic: str = DEFAULT_Z2M_BASE_TOPIC) -> None:
-    await _request(hass, base_topic, "device/interview", {"id": ieee})
+    # The router host reports aa:bb:...; Z2M resolves devices by their 0x... IEEE address.
+    z2m_ieee = ieee if ieee.startswith("0x") else "0x" + ieee.replace(":", "").lower()
+    await _request(hass, base_topic, "device/interview", {"id": z2m_ieee})
 
 
 def _converter_source() -> str:

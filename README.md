@@ -8,8 +8,10 @@ A Home Assistant integration that puts both radios of a Xiaomi Gateway 3 (ZNDMWG
   ones (I use it for my eQ-3 thermostats).
 - **Zigbee router:** the gateway's Zigbee chip joins your ZHA or Zigbee2MQTT network as a router and extends the mesh.
   You also get the gateway's LED as a light and its button as a remote.
+- **Buzzer:** the gateway's alarm buzzer appears as a **siren** entity in this integration, with duration and
+  volume control. It uses Xiaomi's local alarm command, not a Zigbee endpoint, and works with the router active.
 
-Both run on the gateway itself. Both are optional.
+All three run on the gateway itself. Each is optional.
 
 ## Install
 
@@ -34,6 +36,7 @@ Zigbee2MQTT with its own coordinator. Zigbee2MQTT also needs Home Assistant's MQ
 | **Bluetooth proxy** (switch) | On: the gateway is an ESPHome Bluetooth proxy. Off: Xiaomi's own Bluetooth app runs, as before. |
 | **Zigbee router** (switch) | On: the chip joins the selected backend as a router (pairing opens for 2 minutes). Off: the chip gets the gateway's own Zigbee network back. |
 | **Zigbee router state** (sensor) | `off`, `up` or `error`. |
+| **Buzzer** (siren) | Sounds the gateway's buzzer for the requested duration (default 10 s) and volume (1–3). Turn off stops it. |
 
 Both come back by themselves after a gateway reboot.
 

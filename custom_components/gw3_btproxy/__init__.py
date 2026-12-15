@@ -18,7 +18,7 @@ from .gateway import Gateway, GatewayError, UnsupportedFirmware, UnsupportedMode
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SWITCH, Platform.SENSOR]
+PLATFORMS = [Platform.SWITCH, Platform.SENSOR, Platform.SIREN]
 
 type GatewayConfigEntry = ConfigEntry[GatewayCoordinator]
 

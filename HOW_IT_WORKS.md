@@ -54,6 +54,16 @@ LED on endpoint 1 (XY colour, no brightness, Identify) and the button on endpoin
 Zigbee2MQTT 2.11 and later requires `advanced.enable_external_js`; the integration does not weaken that security
 setting itself and does not restart Zigbee2MQTT. The same bundled converter also works for later updates.
 
+## Buzzer
+
+The buzzer is not a Zigbee endpoint: it is a **siren** entity in this integration, whether the selected Zigbee
+backend is ZHA or Zigbee2MQTT. A short connection to openmiio_agent's MQTT service on the gateway (port 1883)
+sends `local.status` with `start_alarm,<seconds>,<volume>` — the same command AlexxIT uses. Turning the siren off
+sends `stop_alarm`. Each command opens and closes its own connection, and the Zigbee router stays active.
+
+The default is 10 seconds at volume 1 (the quietest). Home Assistant's 0..1 volume level maps to Xiaomi's 1, 2
+or 3. The siren state is tracked until its duration expires or it is turned off.
+
 ## Going back to the gateway's own Zigbee network
 
 Before the chip first joins ZHA or Zigbee2MQTT, switching the Zigbee router on saves a backup of the gateway's own

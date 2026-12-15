@@ -36,6 +36,11 @@
     }
   },
   "entity": {
+    "siren": {
+      "buzzer": {
+        "name": "Buzzer"
+      }
+    },
     "switch": {
       "bluetooth_proxy": {
         "name": "Bluetooth proxy"

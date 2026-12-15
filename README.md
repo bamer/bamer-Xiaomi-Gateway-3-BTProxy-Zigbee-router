@@ -40,6 +40,20 @@ Zigbee2MQTT with its own coordinator. Zigbee2MQTT also needs Home Assistant's MQ
 
 Both come back by themselves after a gateway reboot.
 
+### Gateway button
+
+| Press | Zigbee2MQTT action | ZHA command |
+|---|---|---|
+| Single | `toggle_button` | `toggle` |
+| Double | `double_button` | `on` |
+| Triple | `triple_button` | `off` |
+| 4 or more | `multiple_button` | `off_with_effect` |
+| Long, 2–4 s | `long_button` | `identify` |
+
+A single click is reported after a 400 ms multi-click window. Longer presses than 4 s keep Xiaomi's own
+pairing/reset behaviour and are not reported. Single, double and triple also control bound On/Off devices; multiple
+and long only reach the coordinator.
+
 - Devices paired to the gateway in Mi Home do not move to ZHA/Z2M: pair them again in the selected backend.
 - With the proxy on, Xiaomi's Bluetooth sensors stop updating in AlexxIT's integration. Add them to Home Assistant's
   **Xiaomi BLE** integration instead (it needs each sensor's bindkey). To pair a new device in Mi Home, switch the

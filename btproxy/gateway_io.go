@@ -170,22 +170,101 @@ func (l *gatewayLED) Identify(d time.Duration) {
 	}()
 }
 
-// watchButton sends to presses once per short press (released within 2 s; longer ones are Xiaomi's pairing).
-func watchButton(path string, presses chan<- struct{}) {
+type buttonEvent uint8
+
+const (
+	buttonShort buttonEvent = iota
+	buttonLong
+)
+
+type buttonAction string
+
+const (
+	buttonSingle    buttonAction = "single"
+	buttonDouble    buttonAction = "double"
+	buttonTriple    buttonAction = "triple"
+	buttonMultiple  buttonAction = "multiple"
+	buttonLongPress buttonAction = "long"
+)
+
+type buttonClassifier struct{ count int }
+
+func (c *buttonClassifier) short() { c.count++ }
+
+func (c *buttonClassifier) flush() (buttonAction, bool) {
+	n := c.count
+	c.count = 0
+	switch n {
+	case 0:
+		return "", false
+	case 1:
+		return buttonSingle, true
+	case 2:
+		return buttonDouble, true
+	case 3:
+		return buttonTriple, true
+	default:
+		return buttonMultiple, true
+	}
+}
+
+// watchButton classifies releases, then groups short presses 400 ms apart into click counts.
+func watchButton(path string, actions chan<- buttonAction) {
+	events := make(chan buttonEvent, 8)
+	go classifyButton(events, actions)
 	for {
 		f, err := os.Open(path)
 		if err != nil {
 			debugf("zigbee: button: %v", err)
 			return
 		}
-		readButton(f, presses)
+		readButton(f, events)
 		f.Close()
 		time.Sleep(5 * time.Second)
 	}
 }
 
+func classifyButton(events <-chan buttonEvent, actions chan<- buttonAction) {
+	var clicks buttonClassifier
+	var timer *time.Timer
+	var timeout <-chan time.Time
+	stop := func() {
+		if timer != nil {
+			timer.Stop()
+			timer, timeout = nil, nil
+		}
+
+	}
+
+	for {
+		select {
+		case ev := <-events:
+			if ev == buttonLong {
+				stop()
+				if action, ok := clicks.flush(); ok {
+					actions <- action
+				}
+
+				actions <- buttonLongPress
+				continue
+			}
+			clicks.short()
+			stop()
+			timer = time.NewTimer(400 * time.Millisecond)
+			timeout = timer.C
+		case <-timeout:
+			if action, ok := clicks.flush(); ok {
+				actions <- action
+			}
+			timer, timeout = nil, nil
+		}
+
+	}
+}
+
 // readButton reads 32-bit struct input_event records (time 8 bytes, type, code, value) until r fails.
-func readButton(r io.Reader, presses chan<- struct{}) {
+// Releases under 2 s are short presses; 2-4 s are long. Longer presses stay Xiaomi's pairing/reset actions.
+func readButton(r io.Reader, events chan<- buttonEvent) {
 	var ev [16]byte
 	var down time.Time
 	for {
@@ -201,9 +280,17 @@ func readButton(r io.Reader, presses chan<- struct{}) {
 		case 0: // down
 			down = time.Now()
 		case 1: // up
-			if !down.IsZero() && time.Since(down) < 2*time.Second {
+			if !down.IsZero() {
+				d := time.Since(down)
+				event := buttonShort
+				if d >= 2*time.Second && d < 4*time.Second {
+					event = buttonLong
+				} else if d >= 4*time.Second {
+					down = time.Time{}
+					continue
+				}
 				select {
-				case presses <- struct{}{}:
+				case events <- event:
 				default:
 				}
 			}

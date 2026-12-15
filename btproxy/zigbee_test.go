@@ -461,10 +461,55 @@ func TestReadButton(t *testing.T) {
 	in = append(in, ev(1, 1)...)
 	in = append(in, ev(0, 0)...)
 	in = append(in, ev(1, 1)...) // a stray up (the program started while the button was down): no press
-	presses := make(chan struct{}, 4)
-	readButton(bytes.NewReader(in), presses)
-	if len(presses) != 1 {
-		t.Fatalf("%d presses", len(presses))
+	events := make(chan buttonEvent, 4)
+	readButton(bytes.NewReader(in), events)
+	if len(events) != 1 || (<-events) != buttonShort {
+		t.Fatalf("%d events", len(events))
+	}
+}
+
+func TestButtonClassifier(t *testing.T) {
+	for n, want := range []buttonAction{buttonSingle, buttonDouble, buttonTriple, buttonMultiple, buttonMultiple} {
+		var c buttonClassifier
+		for i := 0; i <= n; i++ {
+			c.short()
+		}
+		got, ok := c.flush()
+		if !ok || got != want {
+			t.Errorf("%d clicks: %q (want %q)", n+1, got, want)
+		}
+		if _, ok := c.flush(); ok {
+			t.Error("flush did not reset the click count")
+		}
+	}
+	var c buttonClassifier
+	c.short()
+	if got, _ := c.flush(); got != buttonSingle {
+		t.Fatalf("first click %q", got)
+	}
+	if got, _ := c.flush(); got != "" {
+		t.Fatalf("unexpected second action %q", got)
+	}
+}
+
+func TestButtonZCL(t *testing.T) {
+	for _, tc := range []struct {
+		action  buttonAction
+		cluster uint16
+		cmd     byte
+		payload []byte
+		bind    bool
+	}{
+		{buttonSingle, clOnOff, 0x02, nil, true},
+		{buttonDouble, clOnOff, 0x01, nil, true},
+		{buttonTriple, clOnOff, 0x00, nil, true},
+		{buttonMultiple, clOnOff, 0x40, []byte{0, 0}, false},
+		{buttonLongPress, clIdentify, 0x00, []byte{3, 0}, false},
+	} {
+		cluster, cmd, payload, bind := buttonZCL(tc.action)
+		if cluster != tc.cluster || cmd != tc.cmd || !bytes.Equal(payload, tc.payload) || bind != tc.bind {
+			t.Errorf("%s: %04X %02X % x %v", tc.action, cluster, cmd, payload, bind)
+		}
 	}
 }
 

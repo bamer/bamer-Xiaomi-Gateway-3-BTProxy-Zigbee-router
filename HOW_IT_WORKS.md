@@ -27,12 +27,13 @@ ZHA shows the router as **Xiaomi Gateway 3 Zigbee router**, online, with these e
 | **Light** | The gateway's RGB LED. Each of red, green and blue is only on or off, so it shows 7 colours: a colour picked in Home Assistant becomes the nearest of them. No brightness. On shows the last colour (white at first). Xiaomi's own app also sets it (blue while it runs). ZHA names it after the device, so I renamed mine to "LED". |
 | **Identify** (button) | Blinks the LED white. |
 
-The gateway's button (endpoint 2): a short press (under 2 s) sends an On/Off Toggle command. ZHA turns it into a
-`zha_event` (command `toggle`, endpoint 2) for automations. The command also goes to every device bound to that
-endpoint's On/Off cluster in ZHA, without WiFi or Home Assistant in the path. Long presses stay Xiaomi's. I tested
-the button with ZHA. ZHA's Reconfigure binds endpoint 1's On/Off, Level and Color clusters (tested on my 1.5.4_0090
-with the stock chip, and by a contributor on 1.5.7_0001 with EmberZNet 7.5.0); binding the button to other devices
-is not tested yet.
+The gateway's button (endpoint 2) reports click patterns. A single click is sent after a 400 ms window without
+another click. In ZHA the events are: single `toggle`, double `on`, triple `off`, 4+ `off_with_effect`, and long
+(2–4 s) `identify`. Longer presses keep Xiaomi's own pairing/reset behaviour and are not reported. The On/Off
+commands also go to every device bound to that endpoint, without WiFi or Home Assistant in the path; multiple and
+long only go to the coordinator. I tested the button with ZHA. ZHA's Reconfigure binds endpoint 1's On/Off, Level
+and Color clusters (tested on my 1.5.4_0090 with the stock chip, and by a contributor on 1.5.7_0001 with EmberZNet
+7.5.0); binding the button to other devices is not tested yet.
 
 When ZHA does not know the router's current endpoints (it met the router before 0.5.0, as "unk_manufacturer
 unk_model", or an older layout), the integration asks ZHA once to read it again. ZHA's **Reconfigure** button does
@@ -50,7 +51,8 @@ and uses the bridge request/response API for pairing and re-interviews. Every re
 a publish that Zigbee2MQTT rejects is not treated as success.
 
 Turning the router on installs `gw3_btproxy.mjs` through `<base>/bridge/request/converter/save`. This defines the
-LED on endpoint 1 (XY colour, no brightness, Identify) and the button on endpoint 2 (`toggle_button` action).
+LED on endpoint 1 (XY colour, no brightness, Identify) and the button on endpoint 2. Its actions are `toggle_button`,
+`double_button`, `triple_button`, `multiple_button` and `long_button`.
 Zigbee2MQTT 2.11 and later requires `advanced.enable_external_js`; the integration does not weaken that security
 setting itself and does not restart Zigbee2MQTT. The same bundled converter also works for later updates.
 

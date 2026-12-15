@@ -83,7 +83,7 @@ type zigbeeHost struct {
 	tc        uint64 // the coordinator's IEEE address (0: unknown)
 	seq       byte   // ZCL sequence numbers for frames this host starts
 	led       *gatewayLED
-	button    chan struct{}
+	button    chan buttonAction
 	statusMu  sync.Mutex
 	lastState string
 }
@@ -101,7 +101,7 @@ func zigbeeMain(args []string) {
 
 	debug.SetGCPercent(50)
 	debug.SetMemoryLimit(5 << 20)
-	h := &zigbeeHost{addr: *addr, statusFn: *status, led: newGatewayLED(), button: make(chan struct{}, 4)}
+	h := &zigbeeHost{addr: *addr, statusFn: *status, led: newGatewayLED(), button: make(chan buttonAction, 4)}
 	if *epid != "" || *pan >= 0 || *channel != 0 {
 		e, err := parseEPID(*epid)
 		if err != nil || *pan < 0 || *pan > 0xFFFF || *channel < 11 || *channel > 26 {
@@ -225,8 +225,8 @@ func (h *zigbeeHost) session() error {
 			if err := h.callback(cb); err != nil {
 				return err
 			}
-		case <-h.button:
-			h.buttonPressed()
+		case action := <-h.button:
+			h.buttonPressed(action)
 		}
 	}
 }
@@ -267,7 +267,7 @@ func (h *zigbeeHost) bringUp() error {
 	if err := e.AddEndpoint(zbEndpoint, zbProfileHA, zbDeviceType, []uint16{clBasic, clIdentify, clOnOff, clLevel, clColor}, nil); err != nil {
 		return err
 	}
-	if err := e.AddEndpoint(zbButtonEP, zbProfileHA, zbSwitchType, nil, []uint16{clOnOff}); err != nil {
+	if err := e.AddEndpoint(zbButtonEP, zbProfileHA, zbSwitchType, nil, []uint16{clOnOff, clIdentify}); err != nil {
 		return err
 	}
 	if h.ieee, err = e.Eui64(); err != nil {
@@ -677,13 +677,16 @@ func (h *zigbeeHost) reportOnOff(on bool) {
 	h.send(zbEndpoint, 0x0000, 1, clOnOff, []byte{0x18, h.nextSeq(), zclReportAttrs, 0x00, 0x00, 0x10, v})
 }
 
-// buttonPressed sends On/Off Toggle (client to server) to the coordinator, which ZHA shows as a zha_event and Z2M as an action, and to
-// every other device bound to the On/Off cluster of endpoint 1, which works without Home Assistant. (The backend may bind the
-// cluster to the coordinator itself: that binding is skipped, so it gets the press once.)
-func (h *zigbeeHost) buttonPressed() {
-	zcl := []byte{0x01, h.nextSeq(), 0x02} // cluster-specific, client to server, Toggle
-	logf("zigbee: button pressed: Toggle")
-	h.send(zbButtonEP, 0x0000, 1, clOnOff, zcl)
+// buttonPressed maps click patterns to distinct ZCL commands. Single/double/triple also go to bound devices;
+// multiple and long are only for the coordinator, so an automation never gets an unexpected effect on a light.
+func (h *zigbeeHost) buttonPressed(action buttonAction) {
+	cluster, cmd, payload, bind := buttonZCL(action)
+	zcl := append([]byte{0x01, h.nextSeq(), cmd}, payload...)
+	logf("zigbee: button %s: cluster 0x%04X command 0x%02X", action, cluster, cmd)
+	h.send(zbButtonEP, 0x0000, 1, cluster, zcl)
+	if !bind {
+		return
+	}
 	for i := 0; i < zbBindings; i++ {
 		b, err := h.ezsp.Binding(byte(i))
 		if err != nil {
@@ -718,5 +721,20 @@ func (h *zigbeeHost) buttonPressed() {
 		if err != nil {
 			logf("zigbee: binding %d: %v", i, err)
 		}
+	}
+}
+
+func buttonZCL(action buttonAction) (cluster uint16, cmd byte, payload []byte, bind bool) {
+	switch action {
+	case buttonDouble:
+		return clOnOff, 0x01, nil, true // On
+	case buttonTriple:
+		return clOnOff, 0x00, nil, true // Off
+	case buttonMultiple:
+		return clOnOff, 0x40, []byte{0, 0}, false // OffWithEffect (effect 0, variant 0)
+	case buttonLongPress:
+		return clIdentify, 0x00, []byte{3, 0}, false // Identify, three seconds
+	default:
+		return clOnOff, 0x02, nil, true // Toggle, as before
 	}
 }

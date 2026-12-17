@@ -387,6 +387,22 @@ func TestSetPolicyLayout(t *testing.T) {
 	}
 }
 
+func TestTrustCenterJoinPolicyLayout(t *testing.T) {
+	e, n := newPair(t, func(byte, []byte) []byte { return []byte{0} })
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	if err := e.SetPolicy(ezspPolicyTrustCenter, ezspAllowJoins); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []byte{0, 0, 0x01, ezspSetPolicy, 0, 0, 0x03}
+	if got := <-n.sent; !bytes.Equal(got, want) {
+		t.Errorf("set trust-center policy\n got % x\nwant % x", got, want)
+	}
+}
+
 // TestEndpoint answers a Read Attributes of the Basic cluster as ZHA's interview sends it.
 func TestEndpoint(t *testing.T) {
 	e, n := newPair(t, func(id byte, p []byte) []byte { return []byte{0, 0} })

@@ -264,6 +264,13 @@ func (h *zigbeeHost) bringUp() error {
 	if err := e.SetPolicy(ezspPolicyBinding, ezspAllowBinding); err != nil {
 		logf("zigbee: %v (ZHA cannot bind to this router)", err)
 	}
+	// Do not leave the trust-center policy at its default: this router must also
+	// accept joins and rejoins with the network's preconfigured key. Without an
+	// explicit decision, a targeted permit-join can be acknowledged while a new
+	// end device still gets no association.
+	if err := e.SetPolicy(ezspPolicyTrustCenter, ezspAllowJoins); err != nil {
+		return fmt.Errorf("allow Zigbee joins: %w", err)
+	}
 	if err := e.AddEndpoint(zbEndpoint, zbProfileHA, zbDeviceType, []uint16{clBasic, clIdentify, clOnOff, clLevel, clColor}, nil); err != nil {
 		return err
 	}
@@ -332,6 +339,8 @@ func (h *zigbeeHost) callback(cb Callback) error {
 			}
 			return fmt.Errorf("network down (state %d, %v)", state, err) // connect again: networkInit brings it up
 		}
+	case ezspChildJoin, ezspTrustCenterJoin:
+		logf("zigbee: join callback 0x%02X: % x", cb.ID, cb.Data)
 	case ezspIncomingMessage:
 		if in, ok := parseIncoming(cb.Data); ok {
 			h.incoming(in)

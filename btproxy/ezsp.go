@@ -23,7 +23,9 @@ const (
 	ezspGetBinding        = 0x2C
 	ezspSendUnicast       = 0x34
 	ezspSendBroadcast     = 0x36
+	ezspChildJoin         = 0x23 // callback: a child joined or left
 	ezspSendMulticast     = 0x38
+	ezspTrustCenterJoin   = 0x24 // callback: trust center join decision
 	ezspMessageSent       = 0x3F // callback
 	ezspIncomingMessage   = 0x45 // callback
 	ezspSetConfigValue    = 0x53
@@ -37,7 +39,9 @@ const (
 	ezspConfigPacketBufs  = 0x01
 	ezspConfigStackProf   = 0x0C
 	ezspConfigSecLevel    = 0x0D
+	ezspPolicyTrustCenter = 0x00 // TRUST_CENTER_POLICY
 	ezspPolicyBinding     = 0x01 // BINDING_MODIFICATION_POLICY
+	ezspAllowJoins        = 0x03 // ALLOW_JOINS | ALLOW_UNSECURED_REJOINS (EZSPv8+)
 	ezspAllowBinding      = 0x11 // ALLOW_BINDING_MODIFICATION
 	ezspErrInvalidID      = 0x37
 	emberSuccess          = 0x00

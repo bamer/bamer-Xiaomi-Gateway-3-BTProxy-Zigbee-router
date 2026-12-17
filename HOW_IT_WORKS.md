@@ -148,7 +148,10 @@ up to 13) on TCP port 8888, one connection at a time. The integration starts it,
 integration's command, whenever the router is on and it does not run (after a gateway reboot only that integration
 would start it).
 It starts Xiaomi's Zigbee app, and stops that app for good at the first connection; only its restart brings the app
-back. Every connection resets the chip. The chip
+back. Every connection resets the chip. The router host explicitly sets the trust-center policy to
+`ALLOW_JOINS | ALLOW_UNSECURED_REJOINS`, so a targeted permit-join is not merely acknowledged: new end devices
+and rejoining devices may associate. Join and trust-center callbacks are logged (`join callback`) to make their
+acceptance visible. The chip
 keeps its network across resets, but like every NCP it only brings it up when a host calls `networkInit`, with
 stack profile 2 and security level 5 set first (otherwise it answers NOT_JOINED). Two programs talk to it:
 

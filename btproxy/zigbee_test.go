@@ -403,6 +403,86 @@ func TestTrustCenterJoinPolicyLayout(t *testing.T) {
 	}
 }
 
+func TestInitialSecurityStateLayout(t *testing.T) {
+	e, n := newPair(t, func(byte, []byte) []byte { return []byte{0} })
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	if err := e.SetInitialSecurityState(); err != nil {
+		t.Fatal(err)
+	}
+	got := <-n.sent
+	if len(got) != 5+43 || !bytes.Equal(got[:5], []byte{0, 0, 1, 0x68, 0}) {
+		t.Fatalf("setInitialSecurityState header/length % x", got)
+	}
+	state := got[5:]
+	if binary.LittleEndian.Uint16(state) != 0x1904 {
+		t.Fatalf("security bitmask 0x%04X", binary.LittleEndian.Uint16(state))
+	}
+	if !bytes.Equal(state[2:18], []byte("ZigBeeAlliance09")) {
+		t.Fatalf("preconfigured key %q", state[2:18])
+	}
+	for i, b := range state[18:] {
+		if b != 0 {
+			t.Fatalf("security state byte %d = 0x%02X", i+18, b)
+		}
+	}
+}
+
+func TestCountersLine(t *testing.T) {
+	got := countersLine([]uint16{3, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2})
+	want := "macRx bcast=3 macTx bcast=9 JOIN ind=2"
+	if got != want {
+		t.Fatalf("countersLine\n got %q\nwant %q", got, want)
+	}
+	if countersLine(nil) != "all zero" {
+		t.Fatal("empty counters")
+	}
+}
+
+func TestReadCountersLayout(t *testing.T) {
+	e, n := newPair(t, func(byte, []byte) []byte {
+		return []byte{0x03, 0x00, 0x09, 0x00} // values [3, 9] as little-endian uint16s
+	})
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	v, err := e.ReadCounters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v) != 2 || v[0] != 3 || v[1] != 9 {
+		t.Fatalf("counters %v", v)
+	}
+	want := []byte{0, 0, 1, 0xF1}
+	if got := <-n.sent; !bytes.Equal(got[:4], want) {
+		t.Fatalf("readCounters\n got % x\nwant % x", got[:4], want)
+	}
+}
+
+func TestChildDataLayout(t *testing.T) {
+	e, n := newPair(t, func(byte, []byte) []byte {
+		return []byte{0, 0x12, 0x15, 0xCD, 0x3B, 0x90, 0x38, 0xC1, 0xA4, 0x04, 0x57, 0x97}
+	})
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 7
+	c, err := e.ChildData(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.NWK != 0x9757 || c.IEEE != 0xA4C138903BCD1512 || c.Type != 4 {
+		t.Fatalf("child data %+v", c)
+	}
+	want := []byte{0, 0, 0xFF, 0, 0x4A, 3}
+	if got := <-n.sent; !bytes.Equal(got, want) {
+		t.Fatalf("getChildData\n got % x\nwant % x", got, want)
+	}
+}
+
 // TestEndpoint answers a Read Attributes of the Basic cluster as ZHA's interview sends it.
 func TestEndpoint(t *testing.T) {
 	e, n := newPair(t, func(id byte, p []byte) []byte { return []byte{0, 0} })

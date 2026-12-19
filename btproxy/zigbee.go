@@ -199,6 +199,7 @@ func (h *zigbeeHost) session() error {
 	runErr := make(chan error, 1)
 	go func() { runErr <- a.Run() }()
 	if err := h.bringUp(); err != nil {
+		h.ledBase(ledRed) // not up: the LED shows the failure while the host retries
 		var fatal fatalError
 		if errors.As(err, &fatal) {
 			// the chip may have just brought up a network it must not run (a coordinator, another network):
@@ -210,6 +211,7 @@ func (h *zigbeeHost) session() error {
 		return err
 	}
 	h.setStatus("up")
+	go h.debugCounters(h.ezsp)
 	logf("zigbee: router 0x%04X (%s) up, endpoints %d and %d", h.nwk, ieeeString(h.ieee), zbEndpoint, zbButtonEP)
 	for len(h.button) > 0 { // presses while the chip was not up: too late now
 		<-h.button
@@ -231,8 +233,86 @@ func (h *zigbeeHost) session() error {
 	}
 }
 
+// LED colours: the RGB LED only drives each colour on or off (7 colours).
+var (
+	ledRed    = [3]bool{true, false, false}
+	ledGreen  = [3]bool{false, true, false}
+	ledBlue   = [3]bool{false, false, true}
+	ledOrange = [3]bool{true, true, false}
+)
+
+// ledBase shows the steady colour of the current router state.
+func (h *zigbeeHost) ledBase(c [3]bool) {
+	h.led.SetColour(c)
+	h.led.Set(true)
+}
+
+// permitOpened reacts to an incoming ZDO Mgmt_Permit_Join_req: the LED blinks green for exactly the requested
+// duration, so pairing windows are visible from across the room.
+func (h *zigbeeHost) permitOpened(from uint16, secs byte) {
+	if secs == 0 {
+		logf("zigbee: permit join CLOSED by ZDO from 0x%04X", from)
+		h.led.flashColour(ledGreen, time.Second, 0)
+		return
+	}
+	logf("zigbee: permit join OPEN %d s (ZDO from 0x%04X): LED green blink", secs, from)
+	h.led.flashColour(ledGreen, time.Second, time.Duration(secs)*time.Second)
+	if v, err := h.ezsp.ReadCounters(); err == nil {
+		logf("zigbee: counters at permit open: %s", countersLine(v))
+	}
+}
+
+// debugCounters logs the NCP counters: they show whether any MAC traffic (association
+// requests included) reaches the chip at all, and whether the stack rejects it. A failed read
+// does not stop the loop.
+func (h *zigbeeHost) debugCounters(e *EZSP) {
+	for {
+		time.Sleep(10 * time.Second)
+		v, err := e.ReadCounters()
+		if err != nil {
+			if errors.Is(err, errASHClosed) {
+				return
+			}
+			debugf("zigbee: counters: %v", err)
+			continue
+		}
+		logf("zigbee: counters: %s", countersLine(v))
+	}
+}
+
+// restoreFrameCounter keeps the outgoing NWK frame counter above what the peers have already seen.
+// A chip reset rewinds it, and frames below a peer's last value are dropped as replays until it
+// climbs back: hours of a partly deaf router and lost messages for joining devices. The last
+// value is kept in a file next to the status file.
+func (h *zigbeeHost) restoreFrameCounter(e *EZSP) {
+	path := h.statusFn + ".nwkfc"
+	var saved uint32
+	if b, err := os.ReadFile(path); err == nil && len(b) >= 4 {
+		saved = binary.LittleEndian.Uint32(b)
+	}
+	cur, err := e.NwkFrameCounter()
+	if err != nil {
+		logf("zigbee: nwk frame counter: %v", err)
+		return
+	}
+	if saved > cur+100 {
+		if err := e.SetNwkFrameCounter(saved + 1000); err != nil {
+			logf("zigbee: nwk frame counter restore to %d: %v", saved+1000, err)
+			return
+		}
+		logf("zigbee: nwk frame counter restored to %d (chip had %d, saved %d)", saved+1000, cur, saved)
+		cur = saved + 1000
+	} else {
+		logf("zigbee: nwk frame counter %d (saved %d)", cur, saved)
+	}
+	var next [4]byte
+	binary.LittleEndian.PutUint32(next[:], cur+1000)
+	_ = os.WriteFile(path, next[:], 0o644)
+}
+
 func (h *zigbeeHost) bringUp() error {
 	e := h.ezsp
+	h.ledBase(ledOrange)                                                      // probing: init takes a few seconds
 	if err := e.ash.Reset(2*time.Second, 2500*time.Millisecond); err != nil { // bellows timings
 		return err
 	}
@@ -251,6 +331,14 @@ func (h *zigbeeHost) bringUp() error {
 	if err := e.SetConfig(ezspConfigSecLevel, 5); err != nil {
 		return err
 	}
+	if err := e.SetInitialSecurityState(); err != nil {
+		return fmt.Errorf("set initial security state: %w", err)
+	}
+	// A zero trust-center address cache silently rejects every new association.
+	// Keep two slots so a new end device and a rejoin can be authenticated.
+	if err := e.SetConfig(ezspConfigTrustCenterAddressCache, 2); err != nil {
+		return err
+	}
 	// All free configuration RAM to packet buffers, set last (as bellows does). With the chip's default, messages
 	// it sends are garbled after their first 11 bytes (seen on this chip: the rest is stale buffer memory).
 	// EmberZNet 7.x has no such setting and answers ERROR_INVALID_ID.
@@ -259,10 +347,10 @@ func (h *zigbeeHost) bringUp() error {
 	} else if err != nil {
 		logf("zigbee: %v (messages from the chip may be garbled)", err)
 	}
-	// The chip's default refuses every ZDO Bind_req. CHECK_BINDING_MODIFICATIONS_ARE_VALID_ENDPOINT_CLUSTERS would
-	// still refuse ZHA's binds of endpoint 1's server clusters: it only allows output clusters.
+	// The chip's default refuses every ZDO Bind_req. CHECK_BINDING_MODIFICATIONS_ARE_VALID_ENDPOINT_CLUSTERS
+	// would still refuse binds of endpoint 1's server clusters: it only allows output clusters.
 	if err := e.SetPolicy(ezspPolicyBinding, ezspAllowBinding); err != nil {
-		logf("zigbee: %v (ZHA cannot bind to this router)", err)
+		logf("zigbee: %v (the coordinator cannot bind to this router)", err)
 	}
 	// Do not leave the trust-center policy at its default: this router must also
 	// accept joins and rejoins with the network's preconfigured key. Without an
@@ -270,6 +358,11 @@ func (h *zigbeeHost) bringUp() error {
 	// end device still gets no association.
 	if err := e.SetPolicy(ezspPolicyTrustCenter, ezspAllowJoins); err != nil {
 		return fmt.Errorf("allow Zigbee joins: %w", err)
+	}
+	// Herdsman imports the well-known "ZigBeeAlliance09" transient key before every permit-join
+	// window; some NCP builds refuse associations while the transient key table is empty.
+	if err := e.AddTransientLinkKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
+		logf("zigbee: import transient key: %v", err)
 	}
 	if err := e.AddEndpoint(zbEndpoint, zbProfileHA, zbDeviceType, []uint16{clBasic, clIdentify, clOnOff, clLevel, clColor}, nil); err != nil {
 		return err
@@ -292,6 +385,39 @@ func (h *zigbeeHost) bringUp() error {
 	if err := h.waitStack(emberNetworkUp, 30*time.Second); err != nil {
 		return err
 	}
+	h.restoreFrameCounter(e)
+	// Neighbors and children use different tables: read the actual child table before diagnosing joins.
+	children := 0
+	for i := byte(0); i < 32; i++ {
+		c, err := e.ChildData(i)
+		if err != nil {
+			var status *StatusError
+			if !errors.As(err, &status) {
+				logf("zigbee: child table read %d: %v", i, err)
+				break
+			}
+			logf("zigbee: child[%d] status 0x%02X", i, status.Status)
+			continue
+		}
+		children++
+		logf("zigbee: child[%d] 0x%04X %s type %d", i, c.NWK, ieeeString(c.IEEE), c.Type)
+	}
+	logf("zigbee: child table entries = %d", children)
+
+	// The ZDO permit-join response is not always enough on this NCP: enable
+	// association explicitly too, so the next end device can actually join.
+	h.ledBase(ledBlue) // router up, pairing closed
+	if err := e.PermitJoining(254); err != nil {
+		logf("zigbee: permitJoining(254): %v", err)
+	} else {
+		logf("zigbee: permit-join LED flash start (254 s)")
+		h.led.flashColour(ledGreen, time.Second, 254*time.Second)
+	}
+	if v, err := e.ReadCounters(); err == nil {
+		logf("zigbee: counters at startup: %s", countersLine(v))
+	} else {
+		logf("zigbee: counters: %v", err)
+	}
 	p, err := e.NetworkParams()
 	if err != nil {
 		return err
@@ -304,6 +430,8 @@ func (h *zigbeeHost) bringUp() error {
 	}
 	if h.tc, err = e.TrustCenter(); err != nil {
 		logf("zigbee: %v (a button press may reach ZHA twice)", err)
+	} else {
+		logf("zigbee: trust center %s", ieeeString(h.tc))
 	}
 	h.nwk, err = e.NodeID()
 	return err
@@ -332,6 +460,7 @@ func (h *zigbeeHost) callback(cb Callback) error {
 	switch cb.ID {
 	case ezspStackStatus:
 		if len(cb.Data) > 0 && cb.Data[0] == emberNetworkDown {
+			h.led.flashColour(ledRed, 200*time.Millisecond, 15*time.Second)
 			state, err := h.ezsp.NetworkState()
 			if err == nil && state == 0 {
 				// a leave (ZHA removed the device): do not bring the network back up
@@ -339,17 +468,34 @@ func (h *zigbeeHost) callback(cb Callback) error {
 			}
 			return fmt.Errorf("network down (state %d, %v)", state, err) // connect again: networkInit brings it up
 		}
-	case ezspChildJoin, ezspTrustCenterJoin:
-		logf("zigbee: join callback 0x%02X: % x", cb.ID, cb.Data)
+	case ezspChildJoin:
+		joining := len(cb.Data) > 1 && cb.Data[1] == 1
+		logf("zigbee: join callback 0x%02X (%s): % x", cb.ID, map[bool]string{true: "joining", false: "leaving"}[joining], cb.Data)
+		if joining {
+			h.led.flashColour(ledGreen, 100*time.Millisecond, 600*time.Millisecond)
+		} else {
+			h.led.flashColour(ledRed, 100*time.Millisecond, 600*time.Millisecond)
+		}
+	case ezspTrustCenterJoin:
+		logf("zigbee: trust center join callback 0x%02X: % x", cb.ID, cb.Data)
 	case ezspIncomingMessage:
 		if in, ok := parseIncoming(cb.Data); ok {
+			if in.APS.Profile == 0 {
+				logf("zigbee: ZDO from 0x%04X cluster 0x%04X: % x", in.Sender, in.APS.Cluster, in.Msg)
+				if in.APS.Cluster == 0x0036 && len(in.Msg) >= 2 { // Mgmt_Permit_Join_req
+					h.permitOpened(in.Sender, in.Msg[1])
+				}
+			}
 			h.incoming(in)
 		}
+	default:
+		debugf("zigbee: EZSP callback 0x%02X: % x", cb.ID, cb.Data)
 	}
 	return nil
 }
 
-// announce sends a ZDO Device_annce, so ZHA notes that the router is there (and its last seen time).
+// announce sends a ZDO Device_annce, so the coordinator (Z2M or ZHA) notes that the router is there (and its
+// last seen time).
 func (h *zigbeeHost) announce() {
 	msg := binary.LittleEndian.AppendUint16([]byte{h.nextSeq()}, h.nwk)
 	msg = binary.LittleEndian.AppendUint64(msg, h.ieee)

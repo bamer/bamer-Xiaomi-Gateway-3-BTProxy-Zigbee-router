@@ -7,51 +7,59 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	ezspVersion           = 0x00
-	ezspAddEndpoint       = 0x02
-	ezspNetworkInit       = 0x17
-	ezspNetworkState      = 0x18
-	ezspStackStatus       = 0x19 // callback
-	ezspGetEui64          = 0x26
-	ezspGetNodeID         = 0x27
-	ezspGetNetworkParams  = 0x28
-	ezspGetBinding        = 0x2C
-	ezspSendUnicast       = 0x34
-	ezspSendBroadcast     = 0x36
-	ezspChildJoin         = 0x23 // callback: a child joined or left
-	ezspSendMulticast     = 0x38
-	ezspTrustCenterJoin   = 0x24 // callback: trust center join decision
-	ezspMessageSent       = 0x3F // callback
-	ezspIncomingMessage   = 0x45 // callback
-	ezspSetConfigValue    = 0x53
-	ezspSetPolicy         = 0x55
-	ezspLookupNodeID      = 0x60
-	ezspSecurityState     = 0x69
-	ezspInvalidCommand    = 0x58
-	ezspCmdTimeout        = 5 * time.Second
-	ezspProtocolVersion   = 7  // asked for first
-	ezspMaxProtocol       = 13 // EZSP 14 changes command layouts (sl_Status)
-	ezspConfigPacketBufs  = 0x01
-	ezspConfigStackProf   = 0x0C
-	ezspConfigSecLevel    = 0x0D
-	ezspPolicyTrustCenter = 0x00 // TRUST_CENTER_POLICY
-	ezspPolicyBinding     = 0x01 // BINDING_MODIFICATION_POLICY
-	ezspAllowJoins        = 0x03 // ALLOW_JOINS | ALLOW_UNSECURED_REJOINS (EZSPv8+)
-	ezspAllowBinding      = 0x11 // ALLOW_BINDING_MODIFICATION
-	ezspErrInvalidID      = 0x37
-	emberSuccess          = 0x00
-	emberNetworkUp        = 0x90
-	emberNetworkDown      = 0x91
-	emberNotJoined        = 0x93
-	emberNodeTypeRouter   = 0x02
-	emberOutgoingDirect   = 0x00
-	emberOutgoingBinding  = 0x02
-	emberOutgoingMulticst = 0x03
+	ezspAddTransientLinkKey           = 0xAF
+	ezspReadCounters                  = 0xF1
+	ezspGetValue                      = 0xAA
+	ezspSetValue                      = 0xAB
+	ezspValueNwkFrameCounter          = 0x23
+	ezspVersion                       = 0x00
+	ezspAddEndpoint                   = 0x02
+	ezspNetworkInit                   = 0x17
+	ezspPermitJoining                 = 0x22
+	ezspNetworkState                  = 0x18
+	ezspStackStatus                   = 0x19 // callback
+	ezspGetEui64                      = 0x26
+	ezspGetNodeID                     = 0x27
+	ezspGetNetworkParams              = 0x28
+	ezspGetBinding                    = 0x2C
+	ezspSendUnicast                   = 0x34
+	ezspSendBroadcast                 = 0x36
+	ezspChildJoin                     = 0x23 // callback: a child joined or left
+	ezspSendMulticast                 = 0x38
+	ezspTrustCenterJoin               = 0x24 // callback: trust center join decision
+	ezspMessageSent                   = 0x3F // callback
+	ezspIncomingMessage               = 0x45 // callback
+	ezspSetConfigValue                = 0x53
+	ezspSetPolicy                     = 0x55
+	ezspLookupNodeID                  = 0x60
+	ezspSecurityState                 = 0x69
+	ezspInvalidCommand                = 0x58
+	ezspCmdTimeout                    = 5 * time.Second
+	ezspProtocolVersion               = 7  // asked for first
+	ezspMaxProtocol                   = 13 // EZSP 14 changes command layouts (sl_Status)
+	ezspConfigTrustCenterAddressCache = 0x19
+	ezspConfigPacketBufs              = 0x01
+	ezspConfigStackProf               = 0x0C
+	ezspConfigSecLevel                = 0x0D
+	ezspPolicyTrustCenter             = 0x00 // TRUST_CENTER_POLICY
+	ezspPolicyBinding                 = 0x01 // BINDING_MODIFICATION_POLICY
+	ezspAllowJoins                    = 0x03 // ALLOW_JOINS | ALLOW_UNSECURED_REJOINS (EzspDecisionBitmask, as herdsman)
+	ezspAllowBinding                  = 0x11 // ALLOW_BINDING_MODIFICATION
+	ezspErrInvalidID                  = 0x37
+	emberSuccess                      = 0x00
+	emberNetworkUp                    = 0x90
+	emberNetworkDown                  = 0x91
+	emberNotJoined                    = 0x93
+	emberNodeTypeRouter               = 0x02
+	emberOutgoingDirect               = 0x00
+	emberOutgoingBinding              = 0x02
+	emberOutgoingMulticst             = 0x03
 )
 
 // APSFrame is EmberApsFrame.
@@ -292,8 +300,44 @@ func (e *EZSP) AddEndpoint(ep byte, profile, device uint16, in, out []uint16) er
 	return err
 }
 
+// ChildData is one entry of the NCP child table.
+type ChildData struct {
+	NWK  uint16
+	IEEE uint64
+	Type byte
+}
+
+// ChildData returns entry i. Empty entries and indexes past the table return a StatusError.
+func (e *EZSP) ChildData(i byte) (ChildData, error) {
+	r, err := e.status("getChildData", 0x4A, []byte{i})
+	if err != nil {
+		return ChildData{}, err
+	}
+	if len(r) < 11 {
+		return ChildData{}, errors.New("getChildData: short reply")
+	}
+	// EmberChildData is serialized as eui64, type, then node id on this EZSP 13 NCP.
+	return ChildData{NWK: binary.LittleEndian.Uint16(r[9:]), IEEE: binary.LittleEndian.Uint64(r), Type: r[8]}, nil
+}
+
+func (e *EZSP) PermitJoining(seconds byte) error {
+	_, err := e.status("permitJoining", ezspPermitJoining, []byte{seconds})
+	return err
+}
+
+func (e *EZSP) SetInitialSecurityState() error {
+	// ZigBeeAlliance09, the default trust-center link key used by ZHA and Z2M.
+	state := make([]byte, 43)
+	// Keep NWK/APS counters when re-entering the same network, as zigpy does; resetting them makes peers reject replayed frames.
+	binary.LittleEndian.PutUint16(state, 0x1904) // GLOBAL_LINK_KEY | HAVE_PRECONFIGURED_KEY | REQUIRE_ENCRYPTED_KEY | NO_FRAME_COUNTER_RESET
+	copy(state[2:18], []byte("ZigBeeAlliance09"))
+	_, err := e.status("setInitialSecurityState", 0x68, state)
+	return err
+}
+
 func (e *EZSP) NetworkInit() error {
-	_, err := e.status("networkInit", ezspNetworkInit, []byte{0, 0})
+	// Match zigpy: persist parent information and rejoin as an end device after reboot.
+	_, err := e.status("networkInit", ezspNetworkInit, []byte{0x03, 0})
 	return err
 }
 
@@ -419,7 +463,39 @@ func (e *EZSP) SendBroadcast(dest uint16, aps APSFrame, tag byte, msg []byte) er
 	return err
 }
 
+// AddTransientLinkKey imports a transient link key (EZSP addTransientLinkKey 0xAF). Herdsman imports
+// the well-known "ZigBeeAlliance09" key under the blank EUI64 before every permit-join window; some
+// NCP builds silently refuse associations while the transient key table is empty.
+func (e *EZSP) AddTransientLinkKey(eui64 uint64, key []byte) error {
+	b := binary.LittleEndian.AppendUint64(nil, eui64)
+	b = append(b, key...)
+	_, err := e.status("addTransientLinkKey", ezspAddTransientLinkKey, b)
+	return err
+}
+
+// NwkFrameCounter reads VALUE_NWK_FRAME_COUNTER (uint32).
+func (e *EZSP) NwkFrameCounter() (uint32, error) {
+	r, err := e.status("getValue", ezspGetValue, []byte{ezspValueNwkFrameCounter})
+	if err != nil {
+		return 0, err
+	}
+	if len(r) < 5 || int(r[0]) < 4 {
+		return 0, errors.New("getValue nwk frame counter: short reply")
+	}
+	return binary.LittleEndian.Uint32(r[1:5]), nil
+}
+
+// SetNwkFrameCounter writes VALUE_NWK_FRAME_COUNTER (uint32), so that after a chip reset the
+// counter stays above what the peers have seen: they otherwise drop the frames as replays.
+func (e *EZSP) SetNwkFrameCounter(v uint32) error {
+	b := append([]byte{ezspValueNwkFrameCounter, 4}, 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(b[2:], v)
+	_, err := e.status("setValue", ezspSetValue, b)
+	return err
+}
+
 // Incoming is an incomingMessageHandler callback.
+
 type Incoming struct {
 	Type   byte
 	APS    APSFrame
@@ -439,4 +515,57 @@ func parseIncoming(d []byte) (Incoming, bool) {
 		return Incoming{}, false
 	}
 	return Incoming{Type: d[0], APS: aps, LQI: d[12], Sender: binary.LittleEndian.Uint16(d[14:]), Msg: d[19 : 19+n]}, true
+}
+
+// ReadCounters returns the NCP's stack counters (EZSP readCounters 0xF1, cumulative). Some firmwares prefix a
+// status byte, which makes the reply odd-sized; both layouts parse.
+func (e *EZSP) ReadCounters() ([]uint16, error) {
+	r, err := e.Command(ezspReadCounters, nil)
+	if err != nil {
+		return nil, fmt.Errorf("readCounters: %w", err)
+	}
+	if len(r)%2 == 1 {
+		r = r[1:]
+	}
+	if len(r) == 0 {
+		return nil, errors.New("readCounters: empty reply")
+	}
+	v := make([]uint16, len(r)/2)
+	for i := range v {
+		v[i] = binary.LittleEndian.Uint16(r[2*i:])
+	}
+	return v, nil
+}
+
+// counterNames are the EZSP counter types in reply order (bellows EmberCounterType).
+var counterNames = [...]string{
+	"macRx bcast", "macTx bcast", "macRx unicast", "macTx uni ok", "macTx uni retry", "macTx uni fail",
+	"apsRx bcast", "apsTx bcast", "apsRx uni", "apsTx uni ok", "apsTx uni retry", "apsTx uni fail",
+	"route discovery", "nb added", "nb removed", "nb stale",
+	"JOIN ind", "child removed", "ash overflow", "ash framing", "ash overrun",
+	"nwk fc fail", "aps fc fail", "utility", "aps key unauthorized",
+	"nwk decrypt fail", "aps decrypt fail", "pktbuf alloc fail", "relayed unicast",
+	"phy2mac queue full", "pkt validate drop", "nwk retry overflow", "cca fail", "bcast table full",
+}
+
+// countersLine formats the non-zero counters (names past the table print as index).
+func countersLine(v []uint16) string {
+	var b strings.Builder
+	for i, n := range v {
+		if n == 0 {
+			continue
+		}
+		name := fmt.Sprintf("counter %d", i)
+		if i < len(counterNames) {
+			name = counterNames[i]
+		}
+		if b.Len() > 0 {
+			b.WriteString(" ")
+		}
+		fmt.Fprintf(&b, "%s=%d", name, n)
+	}
+	if b.Len() == 0 {
+		return "all zero"
+	}
+	return b.String()
 }

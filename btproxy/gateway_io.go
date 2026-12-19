@@ -129,6 +129,11 @@ func (l *gatewayLED) IdentifyLeft() time.Duration {
 
 // Identify blinks the LED for d, then puts back what it showed; d = 0 stops a running blink.
 func (l *gatewayLED) Identify(d time.Duration) {
+	l.flashColour([3]bool{true, true, true}, 400*time.Millisecond, d)
+}
+
+// flashColour blinks a diagnostic colour for d, then restores the previous state.
+func (l *gatewayLED) flashColour(colour [3]bool, interval, d time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if d <= 0 {
@@ -143,7 +148,7 @@ func (l *gatewayLED) Identify(d time.Duration) {
 	stop := make(chan struct{})
 	l.identify, l.until = stop, time.Now().Add(d)
 	go func() {
-		t := time.NewTicker(400 * time.Millisecond)
+		t := time.NewTicker(interval)
 		defer t.Stop()
 		end := time.After(d)
 		lit := false
@@ -162,7 +167,11 @@ func (l *gatewayLED) Identify(d time.Duration) {
 				lit = !lit
 				l.mu.Lock()
 				if l.identify == stop {
-					writePins([3]bool{lit, lit, lit})
+					if lit {
+						writePins(colour)
+					} else {
+						writePins([3]bool{})
+					}
 				}
 				l.mu.Unlock()
 			}

@@ -320,7 +320,7 @@ func (h *zigbeeHost) bringUp() error {
 	if err != nil {
 		return err
 	}
-	debugf("zigbee: EZSP %d, stack type %d, stack 0x%04X", proto, stackType, stack)
+	logf("zigbee: EZSP %d, stack type %d, stack 0x%04X", proto, stackType, stack)
 	if proto < ezspProtocolVersion || proto > ezspMaxProtocol {
 		return fatalError{fmt.Errorf("the chip speaks EZSP %d, not %d..%d", proto, ezspProtocolVersion, ezspMaxProtocol)}
 	}
@@ -363,6 +363,13 @@ func (h *zigbeeHost) bringUp() error {
 	// window; some NCP builds refuse associations while the transient key table is empty.
 	if err := e.AddTransientLinkKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
 		logf("zigbee: import transient key: %v", err)
+	}
+	// Raise the radio TX power if this firmware still supports EZSP setRadioPower (0x99): the stock
+	// image left it low (a plug hears this router at LQI 50); stock Xiaomi runs at 18 dBm.
+	if err := e.SetRadioPower(18); err != nil {
+		logf("zigbee: setRadioPower(18): %v", err)
+	} else {
+		logf("zigbee: radio TX power set to 18 dBm (stock Xiaomi level)")
 	}
 	if err := e.AddEndpoint(zbEndpoint, zbProfileHA, zbDeviceType, []uint16{clBasic, clIdentify, clOnOff, clLevel, clColor}, nil); err != nil {
 		return err

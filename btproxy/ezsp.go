@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	ezspSetRadioPower                 = 0x99
 	ezspAddTransientLinkKey           = 0xAF
 	ezspReadCounters                  = 0xF1
 	ezspGetValue                      = 0xAA
@@ -460,6 +461,13 @@ func (e *EZSP) SendBroadcast(dest uint16, aps APSFrame, tag byte, msg []byte) er
 	b = aps.put(b)
 	b = append(append(b, 0, tag, byte(len(msg))), msg...) // radius 0 = maximum
 	_, err := e.status("sendBroadcast", ezspSendBroadcast, b)
+	return err
+}
+
+// SetRadioPower sets the radio TX power in dBm (EZSP setRadioPower 0x99, dropped in EmberZNet 7.x —
+// the error is informational).
+func (e *EZSP) SetRadioPower(power int8) error {
+	_, err := e.status("setRadioPower", ezspSetRadioPower, []byte{byte(power)})
 	return err
 }
 

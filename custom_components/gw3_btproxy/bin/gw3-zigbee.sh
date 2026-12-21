@@ -50,6 +50,9 @@ agent() {
 	i=0
 	while ! agent_tcp && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
 	agent_tcp && echo "agent up" || { echo "agent down"; return 1; }
+	# openmiio_agent leaves ixon/ixoff on ttyS2 (inherited from Lumi_Z3GatewayHost): an XOFF from the
+	# chip can stop the host's TX for good and the NCP then reports EXCEEDED_MAXIMUM_ACK_TIMEOUT_COUNT.
+	stty -F /dev/ttyS2 -ixon -ixoff 2>/dev/null && echo "agent uart flow control off" || echo "could not set stty on ttyS2"
 }
 
 start() {

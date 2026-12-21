@@ -15,13 +15,17 @@ import (
 const (
 	ezspSetRadioPower                 = 0x99
 	ezspAddTransientLinkKey           = 0xAF
+	ezspImportTransientKey            = 0x0111
 	ezspReadCounters                  = 0xF1
 	ezspGetValue                      = 0xAA
 	ezspSetValue                      = 0xAB
 	ezspValueNwkFrameCounter          = 0x23
 	ezspVersion                       = 0x00
 	ezspAddEndpoint                   = 0x02
+	ezspJoinNetwork                   = 0x1F
 	ezspNetworkInit                   = 0x17
+	ezspLeaveNetwork                  = 0x20
+	ezspFindAndRejoinNetwork          = 0x21
 	ezspPermitJoining                 = 0x22
 	ezspNetworkState                  = 0x18
 	ezspStackStatus                   = 0x19 // callback
@@ -342,6 +346,26 @@ func (e *EZSP) NetworkInit() error {
 	return err
 }
 
+// LeaveNetwork leaves the current network (the chip forgets its parent, but keeps the network keys:
+// findAndRejoinNetwork below re-associates with them). Used to rebuild the parent/neighbor tables
+// after a firmware flash leaves the stack thinking every neighbor is a sibling.
+func (e *EZSP) LeaveNetwork() error {
+	_, err := e.status("leaveNetwork", ezspLeaveNetwork, nil)
+	return err
+}
+
+// FindAndRejoinNetwork re-associates with the stored network keys without a fresh permit-join:
+// the coordinator sees it as a secured rejoin. allChannels is the standard channels 11-26 mask.
+func (e *EZSP) FindAndRejoinNetwork(haveCurrentNetworkKey bool, channelMask uint32) error {
+	params := []byte{0}
+	if haveCurrentNetworkKey {
+		params[0] = 1
+	}
+	params = binary.LittleEndian.AppendUint32(params, channelMask)
+	_, err := e.status("findAndRejoinNetwork", ezspFindAndRejoinNetwork, params)
+	return err
+}
+
 // NetworkState is EmberNetworkStatus: 0 no network, 1 joining, 2 joined, 3 joined without parent, 4 leaving.
 func (e *EZSP) NetworkState() (byte, error) {
 	r, err := e.Command(ezspNetworkState, nil)
@@ -478,6 +502,16 @@ func (e *EZSP) AddTransientLinkKey(eui64 uint64, key []byte) error {
 	b := binary.LittleEndian.AppendUint64(nil, eui64)
 	b = append(b, key...)
 	_, err := e.status("addTransientLinkKey", ezspAddTransientLinkKey, b)
+	return err
+}
+
+// ImportTransientKey is the EZSP 13 replacement for addTransientLinkKey (0xAF, removed from this
+// firmware: it answers EMBER_LIBRARY_NOT_PRESENT). flags 0 = no key index, no EUI (blank EUI).
+func (e *EZSP) ImportTransientKey(eui64 uint64, key []byte) error {
+	b := binary.LittleEndian.AppendUint64(nil, eui64)
+	b = append(b, key...)
+	b = append(b, 0x00) // flags: no KEY_INDEX_IS_VALID, no EUI_IS_VALID, confirmed transient key
+	_, err := e.status("importTransientKey", ezspImportTransientKey, b)
 	return err
 }
 

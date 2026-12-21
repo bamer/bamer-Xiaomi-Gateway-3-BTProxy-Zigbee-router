@@ -75,6 +75,7 @@ type fatalError struct{ error }
 type zigbeeHost struct {
 	addr      string
 	statusFn  string
+	rejoin    bool
 	want      NetParams
 	checkNet  bool
 	ezsp      *EZSP
@@ -96,12 +97,13 @@ func zigbeeMain(args []string) {
 	pan := fs.Int("pan", -1, "PAN id the chip must route for")
 	channel := fs.Int("channel", 0, "channel the chip must route on")
 	button := fs.String("button", "/dev/input/event0", "the gateway's button (empty: none)")
+	rejoin := fs.Bool("rejoin", false, "leave and rejoin the network once at startup, to rebuild the parent/neighbor tables")
 	fs.BoolVar(&verbose, "v", false, "debug logging")
 	_ = fs.Parse(args)
 
 	debug.SetGCPercent(50)
 	debug.SetMemoryLimit(5 << 20)
-	h := &zigbeeHost{addr: *addr, statusFn: *status, led: newGatewayLED(), button: make(chan buttonAction, 4)}
+	h := &zigbeeHost{addr: *addr, statusFn: *status, led: newGatewayLED(), button: make(chan buttonAction, 4), rejoin: *rejoin}
 	if *epid != "" || *pan >= 0 || *channel != 0 {
 		e, err := parseEPID(*epid)
 		if err != nil || *pan < 0 || *pan > 0xFFFF || *channel < 11 || *channel > 26 {
@@ -384,13 +386,54 @@ func (h *zigbeeHost) bringUp() error {
 		<-e.Callbacks
 	}
 	if err := e.NetworkInit(); err != nil {
-		if isStatus(err, emberNotJoined) {
+		if isStatus(err, emberNotJoined) && h.rejoin {
+			// Fresh association: import the trust-center transient key (EZSP 13 command), then join
+			// the network while the coordinator has a permit window open. The TC hands the network
+			// key over the air, encrypted with this key: the router becomes a real child again.
+			if err := e.ImportTransientKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
+				logf("zigbee: rebuild: importTransientKey: %v", err)
+			}
+			if err := h.freshJoin(e); err != nil {
+				return fatalError{fmt.Errorf("fresh join failed: %w", err)}
+			}
+			logf("zigbee: rebuild: fresh join accepted, waiting for the network")
+		} else if isStatus(err, emberNotJoined) {
 			return fatalError{errors.New("the chip has no network stored")}
+		} else {
+			return err
 		}
-		return err
 	}
 	if err := h.waitStack(emberNetworkUp, 30*time.Second); err != nil {
 		return err
+	}
+	// A firmware flash (or a dirty recovery) can leave the stack up with every neighbor marked as a
+	// sibling: devices then never pick this node as a parent, and the network map shows no parent edge.
+	// One clean leave + secured rejoin makes the chip re-record its parent relationship properly.
+	if h.rejoin {
+		logf("zigbee: rebuild: leaving and rejoining the network once (--rejoin)")
+		if err := e.LeaveNetwork(); err != nil {
+			logf("zigbee: rebuild: leaveNetwork: %v", err)
+		}
+		// findAndRejoinNetwork answers INVALID_CALL while the stack is still leaving: wait for NO_NETWORK.
+		for i := 0; ; i++ {
+			state, err := e.NetworkState()
+			if err == nil && state == 0 {
+				break
+			}
+			if i >= 20 {
+				logf("zigbee: rebuild: stack never went idle (state %d, %v)", state, err)
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		const channels11to26 = 0x07FFF800
+		if err := e.FindAndRejoinNetwork(false, channels11to26); err != nil {
+			logf("zigbee: rebuild: findAndRejoinNetwork: %v", err)
+		}
+		if err := h.waitStack(emberNetworkUp, 60*time.Second); err != nil {
+			return err
+		}
+		logf("zigbee: rebuild: network back up with a fresh association")
 	}
 	h.restoreFrameCounter(e)
 	// Neighbors and children use different tables: read the actual child table before diagnosing joins.
@@ -441,6 +484,22 @@ func (h *zigbeeHost) bringUp() error {
 		logf("zigbee: trust center %s", ieeeString(h.tc))
 	}
 	h.nwk, err = e.NodeID()
+	return err
+}
+
+// freshJoin performs a fresh association with joinNetwork (0x1F) using the wanted network
+// parameters (-epid/-pan/-channel): the trust center sends the network key over the air,
+// encrypted with the transient key imported just before (works while a permit window is open).
+func (h *zigbeeHost) freshJoin(e *EZSP) error {
+	params := binary.LittleEndian.AppendUint64(nil, h.want.ExtPanID) // extendedPanId
+	params = binary.LittleEndian.AppendUint16(params, h.want.PanID)  // panId
+	params = append(params, 18)                                      // radioTxPower dBm
+	params = append(params, h.want.Channel)                          // radioChannel
+	params = append(params, 0)                                       // joinMethod: MAC association
+	params = binary.LittleEndian.AppendUint16(params, 0)             // nwkManagerId
+	params = append(params, 0)                                       // nwkUpdateId
+	params = binary.LittleEndian.AppendUint32(params, 0x07FFF800)    // channels 11-26
+	_, err := e.status("joinNetwork", ezspJoinNetwork, append([]byte{emberNodeTypeRouter}, params...))
 	return err
 }
 

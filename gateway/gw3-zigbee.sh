@@ -1,7 +1,9 @@
 #!/bin/sh
 # Start, stop and query the Zigbee router host ("gw3-btproxy zigbee") on the gateway.
-#   gw3-zigbee.sh start <extended PAN id> <PAN id> <channel>
-#                         start it unless it runs, then wait (up to 30 s) until it is up or gives up
+#   gw3-zigbee.sh start [-rejoin] <extended PAN id> <PAN id> <channel>
+#                         start it unless it runs, then wait (up to 30 s) until it is up or gives up;
+#                         -rejoin makes it leave and rejoin once at startup, to rebuild its parent/neighbor
+#                         tables (use after a firmware flash, when devices refuse to pick it as a parent)
 #   gw3-zigbee.sh stop    stop it; it has let go of the chip (TCP 8888) when this returns
 #   gw3-zigbee.sh status  print its status
 #   gw3-zigbee.sh agent   start openmiio_agent unless it runs, then print "agent up" once it serves the chip on
@@ -51,11 +53,16 @@ agent() {
 }
 
 start() {
+	rejoin=""
+	if [ "$1" = "-rejoin" ]; then
+		rejoin="-rejoin"
+		shift
+	fi
 	[ -n "$(host_pid)" ] && return 0
 	agent >/dev/null || return 1
 	rm -f $STATUS
 	# its log goes to syslog ("<ZB>"); hangups (telnet closed) are ignored
-	(trap "" HUP; $BIN zigbee -status $STATUS -epid "$1" -pan "$2" -channel "$3" 2>&1 | logger -t "<ZB>") \
+	(trap "" HUP; $BIN zigbee $rejoin -status $STATUS -epid "$1" -pan "$2" -channel "$3" 2>&1 | logger -t "<ZB>") \
 		</dev/null >/dev/null 2>&1 &
 	i=0
 	while [ $i -lt 30 ]; do
@@ -80,8 +87,13 @@ stop() {
 
 case "$1" in
 start)
-	[ $# -eq 4 ] || { echo "usage: $0 start <extended PAN id> <PAN id> <channel>" >&2; exit 1; }
-	start "$2" "$3" "$4"
+	if [ "$2" = "-rejoin" ]; then
+		[ $# -eq 5 ] || { echo "usage: $0 start [-rejoin] <extended PAN id> <PAN id> <channel>" >&2; exit 1; }
+		start -rejoin "$3" "$4" "$5"
+	else
+		[ $# -eq 4 ] || { echo "usage: $0 start [-rejoin] <extended PAN id> <PAN id> <channel>" >&2; exit 1; }
+		start "$2" "$3" "$4"
+	fi
 	;;
 stop) stop || echo "could not stop pid $(host_pid)" ;;
 status) ;;

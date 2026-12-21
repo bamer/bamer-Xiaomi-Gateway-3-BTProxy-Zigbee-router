@@ -156,7 +156,10 @@ class Gateway:
         the Zigbee chip on TCP 8888. "up", "missing" or "down"."""
         out = await self.run(f"sh {GW_DIR}/gw3-zigbee.sh agent{' restart' if restart else ''}", timeout=40)
         lines = out.strip().splitlines()
-        return lines[-1].removeprefix("agent ") if lines and lines[-1].startswith("agent ") else "down"
+        for line in reversed(lines):
+            if line.startswith("agent "):  # "agent up"/"agent down"/"agent missing"; later lines may add detail
+                return line.removeprefix("agent ")
+        return "down"
 
     async def install(self) -> bool:
         """Copy the bundled files and the boot hook to the gateway when they differ. True when something changed."""

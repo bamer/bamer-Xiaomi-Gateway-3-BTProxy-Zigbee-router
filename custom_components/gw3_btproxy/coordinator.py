@@ -295,13 +295,18 @@ class GatewayCoordinator(DataUpdateCoordinator[dict]):
             _LOGGER.warning("The join reported %r but the chip is a router in the %s network: keeping it", err, self.backend_name)
         # joined (or already a router): from here on, failures are only warnings
         self._router_fails, self._router_left = 0, False
-        self._set_option(True)
+        # Start the host and record its state before flipping CONF_ZIGBEE_ROUTER:
+        # async_update_entry triggers _options_updated -> _ensure_router() while
+        # zigbee_lock is still held, which otherwise reports ROUTER_ERROR while
+        # self._router_state is still ROUTER_OFF.
         try:
             started = await self._start_host()
             self._router_state = ROUTER_UP if started.state == "up" else ROUTER_ERROR
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("The chip joined, but its router host did not start (%r); the next poll tries again", err)
             self._router_state = ROUTER_ERROR
+        finally:
+            self._set_option(True)
 
     async def router_off(self) -> None:
         if self.zigbee_lock.locked():

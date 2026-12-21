@@ -19,11 +19,16 @@ import (
 var ledPins = [3]string{"/sys/class/gpio/gpio57/value", "/sys/class/gpio/gpio56/value", "/sys/class/gpio/gpio54/value"}
 
 type gatewayLED struct {
-	mu       sync.Mutex
-	identify chan struct{} // closed to end the running blink
-	until    time.Time     // end of the running blink
-	saved    [3]bool       // the LED before the blink
-	colour   [3]bool       // what "on" lights when the LED is dark
+	mu             sync.Mutex
+	identify       chan struct{} // closed to end the running blink
+	until          time.Time     // end of the running blink
+	saved          [3]bool       // the LED before the blink
+	colour         [3]bool       // what "on" lights when the LED is dark
+	permitActive   bool          // true while a pairing window is open
+	permitForever  bool          // true for permit duration 0xFF
+	permitUntil    time.Time     // end of the pairing window (when !permitForever)
+	permitColour   [3]bool       // blink colour while pairing is open
+	permitInterval time.Duration // blink interval while pairing is open
 }
 
 func newGatewayLED() *gatewayLED { return &gatewayLED{colour: [3]bool{true, true, true}} }
@@ -73,11 +78,29 @@ func (l *gatewayLED) Colour() [3]bool {
 	return l.colour
 }
 
+// SetBase atomically stops any running blink, updates the steady colour, and lights it.
+func (l *gatewayLED) SetBase(c [3]bool) {
+	if c == [3]bool{} {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.permitActive = false
+	l.permitForever = false
+	l.permitUntil = time.Time{}
+	l.colour = c
+	l.stopLocked(false)
+	writePins(c)
+}
+
 // Set turns the LED on (keeping a lit colour) or off, ending a blink.
 func (l *gatewayLED) Set(on bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	v := l.shown()
+	l.permitActive = false
+	l.permitForever = false
+	l.permitUntil = time.Time{}
 	l.stopLocked(false)
 	switch {
 	case !on:
@@ -132,26 +155,89 @@ func (l *gatewayLED) Identify(d time.Duration) {
 	l.flashColour([3]bool{true, true, true}, 400*time.Millisecond, d)
 }
 
-// flashColour blinks a diagnostic colour for d, then restores the previous state.
+// SetPermitBlink blinks colour while a pairing window is open (forever when forever is true),
+// restoring the steady base colour when it closes or expires. d <= 0 and !forever closes it.
+func (l *gatewayLED) SetPermitBlink(colour [3]bool, interval, d time.Duration, forever bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !forever && d <= 0 {
+		l.permitActive = false
+		l.permitForever = false
+		l.permitUntil = time.Time{}
+		l.saved = l.colour
+		l.stopLocked(true)
+		return
+	}
+	l.permitActive = true
+	l.permitForever = forever
+	l.permitColour = colour
+	l.permitInterval = interval
+	if forever {
+		l.permitUntil = time.Time{}
+	} else {
+		l.permitUntil = time.Now().Add(d)
+	}
+	l.startBlinkLocked(colour, interval, d, forever, l.colour)
+}
+
+// flashColour blinks a diagnostic colour for d, then resumes any active pairing blink or restores the previous state.
 func (l *gatewayLED) flashColour(colour [3]bool, interval, d time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if d <= 0 {
+		if l.permitActive && (l.permitForever || time.Now().Before(l.permitUntil)) {
+			l.resumePermitLocked()
+			return
+		}
 		l.stopLocked(true)
 		return
 	}
+	saved := l.saved
 	if l.identify == nil {
-		l.saved = readPins()
-	} else {
+		saved = readPins()
+	}
+	l.startBlinkLocked(colour, interval, d, false, saved)
+}
+
+func (l *gatewayLED) resumePermitLocked() {
+	if l.permitForever {
+		l.startBlinkLocked(l.permitColour, l.permitInterval, 0, true, l.colour)
+		return
+	}
+	left := time.Until(l.permitUntil)
+	if left <= 0 {
+		l.permitActive = false
+		l.saved = l.colour
+		l.stopLocked(true)
+		return
+	}
+	l.startBlinkLocked(l.permitColour, l.permitInterval, left, false, l.colour)
+}
+
+func (l *gatewayLED) startBlinkLocked(colour [3]bool, interval, d time.Duration, forever bool, restore [3]bool) {
+	if l.identify != nil {
 		close(l.identify)
 	}
+	l.saved = restore
 	stop := make(chan struct{})
-	l.identify, l.until = stop, time.Now().Add(d)
+	l.identify = stop
+	if forever {
+		l.until = time.Time{}
+	} else {
+		l.until = time.Now().Add(d)
+	}
+	// Light the blink colour immediately so short pairing windows show feedback without waiting a full interval.
+	writePins(colour)
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
-		end := time.After(d)
-		lit := false
+		var end <-chan time.Time
+		if !forever {
+			timer := time.NewTimer(d)
+			defer timer.Stop()
+			end = timer.C
+		}
+		lit := true
 		for {
 			select {
 			case <-stop:
@@ -159,7 +245,13 @@ func (l *gatewayLED) flashColour(colour [3]bool, interval, d time.Duration) {
 			case <-end:
 				l.mu.Lock()
 				if l.identify == stop {
-					l.stopLocked(true)
+					if l.permitActive && (l.permitForever || time.Now().Before(l.permitUntil)) {
+						l.resumePermitLocked()
+					} else {
+						l.permitActive = false
+						l.permitForever = false
+						l.stopLocked(true)
+					}
 				}
 				l.mu.Unlock()
 				return

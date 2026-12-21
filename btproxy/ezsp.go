@@ -40,6 +40,7 @@ const (
 	ezspTrustCenterJoin               = 0x24 // callback: trust center join decision
 	ezspMessageSent                   = 0x3F // callback
 	ezspIncomingMessage               = 0x45 // callback
+	ezspGetConfigValue                = 0x52
 	ezspSetConfigValue                = 0x53
 	ezspSetPolicy                     = 0x55
 	ezspLookupNodeID                  = 0x60
@@ -48,10 +49,13 @@ const (
 	ezspCmdTimeout                    = 5 * time.Second
 	ezspProtocolVersion               = 7  // asked for first
 	ezspMaxProtocol                   = 13 // EZSP 14 changes command layouts (sl_Status)
-	ezspConfigTrustCenterAddressCache = 0x19
 	ezspConfigPacketBufs              = 0x01
 	ezspConfigStackProf               = 0x0C
 	ezspConfigSecLevel                = 0x0D
+	ezspConfigMaxEndDeviceChildren    = 0x11
+	ezspConfigTrustCenterAddressCache = 0x19
+	ezspConfigAppZdoFlags             = 0x2A
+	ezspAppReceivesSupportedZDO       = 0x01 // stack still answers; host also sees a copy (e.g. Mgmt_Permit_Join_req 0x0036)
 	ezspPolicyTrustCenter             = 0x00 // TRUST_CENTER_POLICY
 	ezspPolicyBinding                 = 0x01 // BINDING_MODIFICATION_POLICY
 	ezspAllowJoins                    = 0x03 // ALLOW_JOINS | ALLOW_UNSECURED_REJOINS (EzspDecisionBitmask, as herdsman)
@@ -284,6 +288,17 @@ func (e *EZSP) version(want byte) (protocol, stackType byte, stack uint16, err e
 	return r[0], r[1], binary.LittleEndian.Uint16(r[2:]), nil
 }
 
+func (e *EZSP) GetConfig(id byte) (uint16, error) {
+	r, err := e.status(fmt.Sprintf("getConfigurationValue 0x%02X", id), ezspGetConfigValue, []byte{id})
+	if err != nil {
+		return 0, err
+	}
+	if len(r) < 2 {
+		return 0, fmt.Errorf("getConfigurationValue 0x%02X: short reply", id)
+	}
+	return binary.LittleEndian.Uint16(r), nil
+}
+
 func (e *EZSP) SetConfig(id byte, value uint16) error {
 	_, err := e.status(fmt.Sprintf("setConfigurationValue 0x%02X", id), ezspSetConfigValue, binary.LittleEndian.AppendUint16([]byte{id}, value))
 	return err
@@ -341,8 +356,8 @@ func (e *EZSP) SetInitialSecurityState() error {
 }
 
 func (e *EZSP) NetworkInit() error {
-	// Match zigpy: persist parent information and rejoin as an end device after reboot.
-	_, err := e.status("networkInit", ezspNetworkInit, []byte{0x03, 0})
+	// Match zigbee.py: no END_DEVICE_REJOIN_ON_REBOOT (0x02) flag for a router.
+	_, err := e.status("networkInit", ezspNetworkInit, []byte{0x00, 0})
 	return err
 }
 
@@ -506,11 +521,10 @@ func (e *EZSP) AddTransientLinkKey(eui64 uint64, key []byte) error {
 }
 
 // ImportTransientKey is the EZSP 13 replacement for addTransientLinkKey (0xAF, removed from this
-// firmware: it answers EMBER_LIBRARY_NOT_PRESENT). flags 0 = no key index, no EUI (blank EUI).
+// firmware: it answers EMBER_LIBRARY_NOT_PRESENT). Signature: secManImportTransientKey(eui64, plaintext_key).
 func (e *EZSP) ImportTransientKey(eui64 uint64, key []byte) error {
 	b := binary.LittleEndian.AppendUint64(nil, eui64)
 	b = append(b, key...)
-	b = append(b, 0x00) // flags: no KEY_INDEX_IS_VALID, no EUI_IS_VALID, confirmed transient key
 	_, err := e.status("importTransientKey", ezspImportTransientKey, b)
 	return err
 }

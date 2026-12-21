@@ -245,20 +245,28 @@ var (
 
 // ledBase shows the steady colour of the current router state.
 func (h *zigbeeHost) ledBase(c [3]bool) {
-	h.led.SetColour(c)
-	h.led.Set(true)
+	h.led.SetBase(c)
 }
 
-// permitOpened reacts to an incoming ZDO Mgmt_Permit_Join_req: the LED blinks green for exactly the requested
-// duration, so pairing windows are visible from across the room.
-func (h *zigbeeHost) permitOpened(from uint16, secs byte) {
+// permitOpened reacts to an incoming ZDO Mgmt_Permit_Join_req: ensures the NCP's local
+// association window matches the requested duration and blinks the LED green for that window,
+// so pairing windows (including targeted router-only pairing) are visible from across the room.
+func (h *zigbeeHost) permitOpened(from uint16, secs, tcSig byte) {
+	if err := h.ezsp.PermitJoining(secs); err != nil {
+		logf("zigbee: permitJoining(%d): %v", secs, err)
+	}
 	if secs == 0 {
-		logf("zigbee: permit join CLOSED by ZDO from 0x%04X", from)
-		h.led.flashColour(ledGreen, time.Second, 0)
+		logf("zigbee: permit join CLOSED by ZDO from 0x%04X (tcSig=%d)", from, tcSig)
+		h.led.SetPermitBlink(ledGreen, 500*time.Millisecond, 0, false)
 		return
 	}
-	logf("zigbee: permit join OPEN %d s (ZDO from 0x%04X): LED green blink", secs, from)
-	h.led.flashColour(ledGreen, time.Second, time.Duration(secs)*time.Second)
+	forever := secs == 0xFF
+	if forever {
+		logf("zigbee: permit join OPEN indefinitely (ZDO from 0x%04X, tcSig=%d): LED green blink", from, tcSig)
+	} else {
+		logf("zigbee: permit join OPEN %d s (ZDO from 0x%04X, tcSig=%d): LED green blink", secs, from, tcSig)
+	}
+	h.led.SetPermitBlink(ledGreen, 500*time.Millisecond, time.Duration(secs)*time.Second, forever)
 	if v, err := h.ezsp.ReadCounters(); err == nil {
 		logf("zigbee: counters at permit open: %s", countersLine(v))
 	}
@@ -293,6 +301,10 @@ func (h *zigbeeHost) restoreFrameCounter(e *EZSP) {
 		saved = binary.LittleEndian.Uint32(b)
 	}
 	cur, err := e.NwkFrameCounter()
+	if isStatus(err, ezspErrInvalidID) {
+		debugf("zigbee: nwk frame counter unavailable on this NCP: %v", err)
+		return
+	}
 	if err != nil {
 		logf("zigbee: nwk frame counter: %v", err)
 		return
@@ -333,13 +345,15 @@ func (h *zigbeeHost) bringUp() error {
 	if err := e.SetConfig(ezspConfigSecLevel, 5); err != nil {
 		return err
 	}
-	if err := e.SetInitialSecurityState(); err != nil {
-		return fmt.Errorf("set initial security state: %w", err)
-	}
 	// A zero trust-center address cache silently rejects every new association.
 	// Keep two slots so a new end device and a rejoin can be authenticated.
 	if err := e.SetConfig(ezspConfigTrustCenterAddressCache, 2); err != nil {
 		return err
+	}
+	// Ask the NCP to pass a copy of supported ZDO requests (including Mgmt_Permit_Join_req 0x0036)
+	// to incomingMessageHandler; the stack still handles and answers them automatically.
+	if err := e.SetConfig(ezspConfigAppZdoFlags, ezspAppReceivesSupportedZDO); err != nil {
+		logf("zigbee: app ZDO flags: %v (permit-join LED feedback may not trigger)", err)
 	}
 	// All free configuration RAM to packet buffers, set last (as bellows does). With the chip's default, messages
 	// it sends are garbled after their first 11 bytes (seen on this chip: the rest is stale buffer memory).
@@ -348,6 +362,11 @@ func (h *zigbeeHost) bringUp() error {
 		debugf("zigbee: %v", err)
 	} else if err != nil {
 		logf("zigbee: %v (messages from the chip may be garbled)", err)
+	}
+	if maxChildren, err := e.GetConfig(ezspConfigMaxEndDeviceChildren); err == nil {
+		logf("zigbee: max end device children = %d", maxChildren)
+	} else {
+		debugf("zigbee: max end device children: %v", err)
 	}
 	// The chip's default refuses every ZDO Bind_req. CHECK_BINDING_MODIFICATIONS_ARE_VALID_ENDPOINT_CLUSTERS
 	// would still refuse binds of endpoint 1's server clusters: it only allows output clusters.
@@ -363,8 +382,14 @@ func (h *zigbeeHost) bringUp() error {
 	}
 	// Herdsman imports the well-known "ZigBeeAlliance09" transient key before every permit-join
 	// window; some NCP builds refuse associations while the transient key table is empty.
-	if err := e.AddTransientLinkKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
-		logf("zigbee: import transient key: %v", err)
+	// EZSP 13 replaced addTransientLinkKey (0xAF, returns 0xB5 EMBER_LIBRARY_NOT_PRESENT) with
+	// secManImportTransientKey (0x0111).
+	if proto >= 13 {
+		if err := e.ImportTransientKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
+			logf("zigbee: import transient key: %v", err)
+		}
+	} else if err := e.AddTransientLinkKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
+		logf("zigbee: add transient link key: %v", err)
 	}
 	// Raise the radio TX power if this firmware still supports EZSP setRadioPower (0x99): the stock
 	// image left it low (a plug hears this router at LQI 50); stock Xiaomi runs at 18 dBm.
@@ -387,11 +412,9 @@ func (h *zigbeeHost) bringUp() error {
 	}
 	if err := e.NetworkInit(); err != nil {
 		if isStatus(err, emberNotJoined) && h.rejoin {
-			// Fresh association: import the trust-center transient key (EZSP 13 command), then join
-			// the network while the coordinator has a permit window open. The TC hands the network
-			// key over the air, encrypted with this key: the router becomes a real child again.
-			if err := e.ImportTransientKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
-				logf("zigbee: rebuild: importTransientKey: %v", err)
+			// Fresh association: setInitialSecurityState is only for formNetwork/joinNetwork, never before networkInit.
+			if err := e.SetInitialSecurityState(); err != nil {
+				return fatalError{fmt.Errorf("set initial security state: %w", err)}
 			}
 			if err := h.freshJoin(e); err != nil {
 				return fatalError{fmt.Errorf("fresh join failed: %w", err)}
@@ -446,7 +469,9 @@ func (h *zigbeeHost) bringUp() error {
 				logf("zigbee: child table read %d: %v", i, err)
 				break
 			}
-			logf("zigbee: child[%d] status 0x%02X", i, status.Status)
+			if status.Status != emberNotJoined {
+				debugf("zigbee: child[%d] status 0x%02X", i, status.Status)
+			}
 			continue
 		}
 		children++
@@ -454,15 +479,7 @@ func (h *zigbeeHost) bringUp() error {
 	}
 	logf("zigbee: child table entries = %d", children)
 
-	// The ZDO permit-join response is not always enough on this NCP: enable
-	// association explicitly too, so the next end device can actually join.
 	h.ledBase(ledBlue) // router up, pairing closed
-	if err := e.PermitJoining(254); err != nil {
-		logf("zigbee: permitJoining(254): %v", err)
-	} else {
-		logf("zigbee: permit-join LED flash start (254 s)")
-		h.led.flashColour(ledGreen, time.Second, 254*time.Second)
-	}
 	if v, err := e.ReadCounters(); err == nil {
 		logf("zigbee: counters at startup: %s", countersLine(v))
 	} else {
@@ -549,7 +566,11 @@ func (h *zigbeeHost) callback(cb Callback) error {
 			if in.APS.Profile == 0 {
 				logf("zigbee: ZDO from 0x%04X cluster 0x%04X: % x", in.Sender, in.APS.Cluster, in.Msg)
 				if in.APS.Cluster == 0x0036 && len(in.Msg) >= 2 { // Mgmt_Permit_Join_req
-					h.permitOpened(in.Sender, in.Msg[1])
+					tcSig := byte(0)
+					if len(in.Msg) >= 3 {
+						tcSig = in.Msg[2]
+					}
+					h.permitOpened(in.Sender, in.Msg[1], tcSig)
 				}
 			}
 			h.incoming(in)

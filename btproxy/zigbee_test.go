@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -634,5 +636,107 @@ func TestColours(t *testing.T) {
 	}
 	if got := xyToPins(8913, 2621); got != [3]bool{false, false, true} {
 		t.Errorf("blue -> %v", got)
+	}
+}
+
+func TestGetConfigLayout(t *testing.T) {
+	e, n := newPair(t, func(id byte, p []byte) []byte { return []byte{0, 32, 0} })
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	v, err := e.GetConfig(ezspConfigMaxEndDeviceChildren)
+	if err != nil || v != 32 {
+		t.Fatalf("getConfig = %d, %v", v, err)
+	}
+	want := []byte{0, 0, 1, ezspGetConfigValue, 0, ezspConfigMaxEndDeviceChildren}
+	if got := <-n.sent; !bytes.Equal(got, want) {
+		t.Fatalf("getConfigurationValue\n got % x\nwant % x", got, want)
+	}
+}
+
+func TestNetworkInitLayout(t *testing.T) {
+	e, n := newPair(t, func(id byte, p []byte) []byte { return []byte{0} })
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	if err := e.NetworkInit(); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0, 0, 1, ezspNetworkInit, 0, 0x00, 0x00}
+	if got := <-n.sent; !bytes.Equal(got, want) {
+		t.Fatalf("networkInit\n got % x\nwant % x", got, want)
+	}
+}
+
+func TestImportTransientKeyLayout(t *testing.T) {
+	e, n := newPair(t, func(id byte, p []byte) []byte { return []byte{0} })
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	if err := e.ImportTransientKey(0xFFFFFFFFFFFFFFFF, []byte("ZigBeeAlliance09")); err != nil {
+		t.Fatal(err)
+	}
+	got := <-n.sent
+	want := append([]byte{0, 0, 1, 0x11, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, []byte("ZigBeeAlliance09")...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("importTransientKey\n got % x\nwant % x", got, want)
+	}
+}
+
+func TestPermitOpenedSendsPermitJoining(t *testing.T) {
+	e, n := newPair(t, func(id byte, p []byte) []byte { return []byte{0} })
+	if err := e.ash.Reset(0, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	e.protocol = 13
+	origPins := ledPins
+	t.Cleanup(func() { ledPins = origPins })
+	dir := t.TempDir()
+	for i := range ledPins {
+		ledPins[i] = filepath.Join(dir, string(rune('0'+i)))
+		if err := os.WriteFile(ledPins[i], []byte("0"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &zigbeeHost{ezsp: e, led: newGatewayLED()}
+	h.ledBase(ledBlue)
+	if got := readPins(); got != ledBlue {
+		t.Fatalf("base LED = %v, want %v", got, ledBlue)
+	}
+
+	h.permitOpened(0x0000, 120, 1)
+	if got := <-n.sent; !bytes.Equal(got, []byte{0, 0, 1, ezspPermitJoining, 0, 120}) {
+		t.Fatalf("permitJoining open\n got % x", got)
+	}
+	if got := readPins(); got != ledGreen {
+		t.Fatalf("permit LED = %v, want immediate %v", got, ledGreen)
+	}
+	// A short diagnostic flash must not permanently cancel the active permit-join window.
+	h.led.flashColour(ledRed, 20*time.Millisecond, 30*time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+	h.led.mu.Lock()
+	active := h.led.permitActive && h.led.identify != nil
+	h.led.mu.Unlock()
+	if !active {
+		t.Fatal("permit-join blink did not resume after short flash")
+	}
+
+	h.permitOpened(0x0000, 0, 1)
+	// drain readCounters frame if sent during permitOpened(120)
+	var cmd []byte
+	for len(cmd) == 0 {
+		f := <-n.sent
+		if f[3] == ezspPermitJoining {
+			cmd = f
+		}
+	}
+	if !bytes.Equal(cmd[3:], []byte{ezspPermitJoining, 0, 0}) {
+		t.Fatalf("permitJoining close\n got % x", cmd)
+	}
+	if got := readPins(); got != ledBlue {
+		t.Fatalf("after permit close LED = %v, want %v", got, ledBlue)
 	}
 }

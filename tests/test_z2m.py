@@ -257,11 +257,22 @@ class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_options_preserve_the_router_switch_state(self):
         flow = self.make_flow({"zigbee_router": True, "other": "kept"})
-        result = await flow.async_step_init({"zigbee_backend": "zha", "z2m_base_topic": "/zigbee2mqtt/"})
+        result = await flow.async_step_init({"zigbee_backend": "zha", "z2m_base_topic": "/zigbee2mqtt/", "zigbee_join_permit": False})
         self.assertEqual(
             result["data"],
-            {"zigbee_router": True, "other": "kept", "zigbee_backend": "zha", "z2m_base_topic": "zigbee2mqtt"},
+            {
+                "zigbee_router": True,
+                "other": "kept",
+                "zigbee_backend": "zha",
+                "z2m_base_topic": "zigbee2mqtt",
+                "zigbee_join_permit": False,
+            },
         )
+
+    async def test_join_permit_defaults_to_on(self):
+        flow = self.make_flow({})
+        result = await flow.async_step_init({"zigbee_backend": "zha", "z2m_base_topic": "zigbee2mqtt"})
+        self.assertEqual(result["data"]["zigbee_join_permit"], True)
 
     async def test_backend_cannot_change_while_the_router_is_on(self):
         flow = self.make_flow({"zigbee_router": True, "zigbee_backend": "zha"})

@@ -35,17 +35,29 @@ status() {
 # starts it after a reboot unless one of them does.
 agent_tcp() { netstat -tln | grep -q ':8888 '; }
 agent_pid() { ps -ww | grep "$AGENT" | grep -v grep | awk '{print $1}'; }
+agent_args() { ps -ww | grep "$AGENT" | grep -v grep | sed "s|^.*$AGENT ||"; }
+
+agent_stop() {
+	kill $(agent_pid)
+	i=0
+	while [ -n "$(agent_pid)" ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+	[ -n "$(agent_pid)" ] && kill -9 $(agent_pid) && sleep 1
+}
 
 agent() {
 	[ -x $AGENT ] || { echo "agent missing"; return 1; }
+	# The z3 module keeps launching the stock Zigbee app on ttyS2: the app fights our host over the serial
+	# port (and speaks 115200 to a 38400 custom chip), the chip crash-loops and every proxied session dies
+	# within minutes (XiaomiGateway3 issue #1805). openmiio must run WITHOUT z3. The Xiaomi Gateway 3
+	# integration restarts it with z3 on its own: replace such an instance here as well.
+	if [ -n "$(agent_pid)" ] && agent_args | grep -q " z3 "; then
+		agent_stop
+	fi
 	if [ "$1" = restart ] && [ -n "$(agent_pid)" ]; then
-		kill $(agent_pid)
-		i=0
-		while [ -n "$(agent_pid)" ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-		[ -n "$(agent_pid)" ] && kill -9 $(agent_pid) && sleep 1
+		agent_stop
 	fi
 	if [ -z "$(agent_pid)" ]; then
-		(trap "" HUP; $AGENT miio mqtt cache central z3 --zigbee.tcp=8888) </dev/null >/var/log/openmiio.log 2>&1 &
+		(trap "" HUP; $AGENT miio mqtt cache central --zigbee.tcp=8888) </dev/null >/var/log/openmiio.log 2>&1 &
 	fi
 	i=0
 	while ! agent_tcp && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done

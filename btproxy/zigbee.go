@@ -431,32 +431,21 @@ func (h *zigbeeHost) bringUp() error {
 	}
 	// A firmware flash (or a dirty recovery) can leave the stack up with every neighbor marked as a
 	// sibling: devices then never pick this node as a parent, and the network map shows no parent edge.
-	// One clean leave + secured rejoin makes the chip re-record its parent relationship properly.
+	// Stale per-neighbor frame counters survive the same way: a factory-reset device re-pairing with its
+	// counter back at 0 then has every secured frame dropped as a replay (nwk fc fail), and the coordinator
+	// never sees it. findAndRejoinNetwork re-associates with the STORED network keys and rebuilds the
+	// parent and neighbor tables from scratch, forgetting that state. It must run while the stack still
+	// has its network: after a leaveNetwork there is nothing left to rejoin and it answers INVALID_CALL.
 	if h.rejoin {
-		logf("zigbee: rebuild: leaving and rejoining the network once (--rejoin)")
-		if err := e.LeaveNetwork(); err != nil {
-			logf("zigbee: rebuild: leaveNetwork: %v", err)
-		}
-		// findAndRejoinNetwork answers INVALID_CALL while the stack is still leaving: wait for NO_NETWORK.
-		for i := 0; ; i++ {
-			state, err := e.NetworkState()
-			if err == nil && state == 0 {
-				break
-			}
-			if i >= 20 {
-				logf("zigbee: rebuild: stack never went idle (state %d, %v)", state, err)
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
+		logf("zigbee: rebuild: rejoining the stored network (--rejoin)")
 		const channels11to26 = 0x07FFF800
-		if err := e.FindAndRejoinNetwork(false, channels11to26); err != nil {
-			logf("zigbee: rebuild: findAndRejoinNetwork: %v", err)
+		if err := e.FindAndRejoinNetwork(true, channels11to26); err != nil {
+			return fatalError{fmt.Errorf("rejoin: %w", err)}
 		}
 		if err := h.waitStack(emberNetworkUp, 60*time.Second); err != nil {
 			return err
 		}
-		logf("zigbee: rebuild: network back up with a fresh association")
+		logf("zigbee: rebuild: network back up with fresh parent and neighbor tables")
 	}
 	h.restoreFrameCounter(e)
 	// Neighbors and children use different tables: read the actual child table before diagnosing joins.

@@ -88,7 +88,7 @@ class Gw3BtProxyOptionsFlow(OptionsFlow):
             elif not base_topic or any(c in base_topic for c in ("+", "#", "\x00")):
                 errors[CONF_Z2M_BASE_TOPIC] = "invalid_base_topic"
             else:
-                permit = user_input[CONF_ZIGBEE_JOIN_PERMIT]
+                permit = user_input.get(CONF_ZIGBEE_JOIN_PERMIT, True)
                 return self.async_create_entry(
                     data={
                         **options,

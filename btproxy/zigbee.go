@@ -433,19 +433,41 @@ func (h *zigbeeHost) bringUp() error {
 	// sibling: devices then never pick this node as a parent, and the network map shows no parent edge.
 	// Stale per-neighbor frame counters survive the same way: a factory-reset device re-pairing with its
 	// counter back at 0 then has every secured frame dropped as a replay (nwk fc fail), and the coordinator
-	// never sees it. findAndRejoinNetwork re-associates with the STORED network keys and rebuilds the
-	// parent and neighbor tables from scratch, forgetting that state. It must run while the stack still
-	// has its network: after a leaveNetwork there is nothing left to rejoin and it answers INVALID_CALL.
+	// never sees it. A plain findAndRejoinNetwork cannot fix either: it only re-establishes the radio link
+	// by orphan scan and never re-records the parent relationship. The only real rebuild is a full
+	// leave + fresh MAC association: the coordinator then becomes the parent again, with clean tables.
+	// The association needs an open permit window at the coordinator (the trust center must accept it).
 	if h.rejoin {
-		logf("zigbee: rebuild: rejoining the stored network (--rejoin)")
-		const channels11to26 = 0x07FFF800
-		if err := e.FindAndRejoinNetwork(true, channels11to26); err != nil {
-			return fatalError{fmt.Errorf("rejoin: %w", err)}
+		if !h.checkNet {
+			return fatalError{errors.New("rejoin needs -epid, -pan and -channel")}
+		}
+		logf("zigbee: rebuild: leaving the network to re-associate (--rejoin)")
+		if err := e.LeaveNetwork(); err != nil {
+			logf("zigbee: rebuild: leaveNetwork: %v", err)
+		}
+		// joinNetwork answers INVALID_CALL while the stack is still leaving: wait for NO_NETWORK.
+		for i := 0; ; i++ {
+			state, err := e.NetworkState()
+			if err == nil && state == 0 {
+				break
+			}
+			if i >= 20 {
+				logf("zigbee: rebuild: stack never went idle (state %d, %v)", state, err)
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		// the same setup the integration does before a fresh join (the 2026-12-20 working sequence)
+		if err := e.SetInitialSecurityState(); err != nil {
+			return fatalError{fmt.Errorf("rejoin: set initial security state: %w", err)}
+		}
+		if err := h.freshJoin(e); err != nil {
+			return fatalError{fmt.Errorf("rejoin: fresh association failed (is the permit window open at the coordinator?): %w", err)}
 		}
 		if err := h.waitStack(emberNetworkUp, 60*time.Second); err != nil {
 			return err
 		}
-		logf("zigbee: rebuild: network back up with fresh parent and neighbor tables")
+		logf("zigbee: rebuild: network up, freshly associated with a real parent (--rejoin)")
 	}
 	h.restoreFrameCounter(e)
 	// Neighbors and children use different tables: read the actual child table before diagnosing joins.

@@ -15,6 +15,7 @@ from .const import (
     BACKEND_Z2M,
     CONF_Z2M_BASE_TOPIC,
     CONF_ZIGBEE_BACKEND,
+    CONF_ZIGBEE_JOIN_PERMIT,
     CONF_ZIGBEE_ROUTER,
     DEFAULT_Z2M_BASE_TOPIC,
     DOMAIN,
@@ -87,8 +88,14 @@ class Gw3BtProxyOptionsFlow(OptionsFlow):
             elif not base_topic or any(c in base_topic for c in ("+", "#", "\x00")):
                 errors[CONF_Z2M_BASE_TOPIC] = "invalid_base_topic"
             else:
+                permit = options.get(CONF_ZIGBEE_JOIN_PERMIT, True)
                 return self.async_create_entry(
-                    data={**options, CONF_ZIGBEE_BACKEND: backend, CONF_Z2M_BASE_TOPIC: base_topic}
+                    data={
+                        **options,
+                        CONF_ZIGBEE_BACKEND: backend,
+                        CONF_Z2M_BASE_TOPIC: base_topic,
+                        CONF_ZIGBEE_JOIN_PERMIT: permit,
+                    }
                 )
         return self.async_show_form(
             step_id="init",
@@ -99,6 +106,10 @@ class Gw3BtProxyOptionsFlow(OptionsFlow):
                         CONF_Z2M_BASE_TOPIC,
                         default=options.get(CONF_Z2M_BASE_TOPIC, DEFAULT_Z2M_BASE_TOPIC),
                     ): str,
+                    vol.Required(
+                        CONF_ZIGBEE_JOIN_PERMIT,
+                        default=options.get(CONF_ZIGBEE_JOIN_PERMIT, True),
+                    ): bool,
                 }
             ),
             errors=errors,

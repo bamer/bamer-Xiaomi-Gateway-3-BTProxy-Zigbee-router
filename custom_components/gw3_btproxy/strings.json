@@ -26,7 +26,11 @@
         "description": "Choose the Zigbee network the gateway joins. Existing setups use ZHA. Zigbee2MQTT requires Home Assistant's MQTT integration and advanced.enable_external_js for its LED/button definition. Turn the router off before changing backend.",
         "data": {
           "zigbee_backend": "Backend (zha or z2m)",
-          "z2m_base_topic": "Zigbee2MQTT base topic"
+          "z2m_base_topic": "Zigbee2MQTT base topic",
+          "zigbee_join_permit": "Open the pairing window while the chip joins"
+        },
+        "data_description": {
+          "zigbee_join_permit": "On: a global pairing window opens in the backend for two minutes while the gateway joins the network. Off: open pairing yourself in the backend (Zigbee2MQTT or ZHA) before switching the router on — the association is refused while no window is open. Devices can only join the network while a pairing window is open; that is Zigbee security, not a router feature."
         }
       }
     },

@@ -5,6 +5,7 @@ DOMAIN = "gw3_btproxy"
 CONF_ZIGBEE_ROUTER = "zigbee_router"  # option: keep the gateway's Zigbee chip running as a router
 CONF_ZIGBEE_IEEE = "zigbee_ieee"  # data: links this device to the Zigbee backend's device for the chip
 CONF_ZIGBEE_BACKEND = "zigbee_backend"  # option: zha (default, for existing entries) or z2m
+CONF_ZIGBEE_JOIN_PERMIT = "zigbee_join_permit"  # option: open the backend's pairing window while the chip joins
 CONF_Z2M_BASE_TOPIC = "z2m_base_topic"  # option: Zigbee2MQTT mqtt.base_topic
 BACKEND_ZHA = "zha"
 BACKEND_Z2M = "z2m"

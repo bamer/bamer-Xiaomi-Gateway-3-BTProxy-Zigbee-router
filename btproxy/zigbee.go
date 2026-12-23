@@ -219,12 +219,16 @@ func (h *zigbeeHost) session() error {
 		<-h.button
 	}
 	h.announce()
+	report := time.NewTicker(4 * time.Minute) // a periodic report: Z2M's availability (passive or not) marks the router offline when it never sends anything
+	defer report.Stop()
 	for {
 		select {
 		case err := <-runErr:
 			return fmt.Errorf("chip link: %w", err)
 		case <-a.Lost:
 			return fmt.Errorf("chip link: %w", a.err())
+		case <-report.C:
+			h.reportOnOff(h.led.On())
 		case cb := <-e.Callbacks:
 			if err := h.callback(cb); err != nil {
 				return err

@@ -79,6 +79,11 @@ class GatewayCoordinator(DataUpdateCoordinator[dict]):
         return self.entry.options.get(CONF_Z2M_BASE_TOPIC, DEFAULT_Z2M_BASE_TOPIC)
 
     @property
+    def permit_on_join(self) -> bool:
+        """Open the backend's pairing window while the chip joins. Off: the user opens pairing in the backend itself."""
+        return bool(self.entry.options.get(CONF_ZIGBEE_JOIN_PERMIT, True))
+
+    @property
     def backend_name(self) -> str:
         return "Zigbee2MQTT" if self.backend == BACKEND_Z2M else "ZHA"
 
@@ -261,15 +266,20 @@ class GatewayCoordinator(DataUpdateCoordinator[dict]):
                     _LOGGER.info("Saved the gateway's own Zigbee network before joining: %s", saved)
                 elif chip.network:
                     _LOGGER.warning("The chip was a %s in another network (%s); it is not backed up", chip.node_type, chip.network)
-                await self._permit_join(PERMIT_SECONDS)
-                joining = True  # from here the chip may have forgotten its own network
-                try:
-                    nwk = await asyncio.wait_for(zigbee.join(host, net), PERMIT_SECONDS + 30)
-                finally:
+                if self.permit_on_join:
+                    await self._permit_join(PERMIT_SECONDS)
+                    joining = True  # from here the chip may have forgotten its own network
                     try:
-                        await self._permit_join(0)
-                    except Exception as err:  # noqa: BLE001
-                        _LOGGER.warning("Could not close %s pairing: %r", self.backend_name, err)
+                        nwk = await asyncio.wait_for(zigbee.join(host, net), PERMIT_SECONDS + 30)
+                    finally:
+                        try:
+                            await self._permit_join(0)
+                        except Exception as err:  # noqa: BLE001
+                            _LOGGER.warning("Could not close %s pairing: %r", self.backend_name, err)
+                else:
+                    # the user opens pairing in the backend: the association is refused while no window is open
+                    joining = True
+                    nwk = await asyncio.wait_for(zigbee.join(host, net), CHIP_TIMEOUT + 60)
                 _LOGGER.info("Gateway Zigbee chip joined channel %s PAN 0x%04X as router 0x%04X", net.channel, net.pan_id, nwk)
         except BaseException as err:  # also a cancel (HA stopping) in the middle of the join
             joined = False
@@ -291,7 +301,8 @@ class GatewayCoordinator(DataUpdateCoordinator[dict]):
                     self._router_state = ROUTER_ERROR  # the chip was touched: "up" is no longer known
                 if isinstance(err, (HomeAssistantError, asyncio.CancelledError)):
                     raise
-                raise HomeAssistantError(f"Turning the Zigbee router on failed: {_reason(err)}") from err
+                hint = "" if self.permit_on_join else " open the pairing window in " + self.backend_name + " first, then try again"
+                raise HomeAssistantError(f"Turning the Zigbee router on failed: {_reason(err)}.{hint}") from err
             _LOGGER.warning("The join reported %r but the chip is a router in the %s network: keeping it", err, self.backend_name)
         # joined (or already a router): from here on, failures are only warnings
         self._router_fails, self._router_left = 0, False

@@ -58,7 +58,8 @@ const (
 	ezspAppReceivesSupportedZDO       = 0x01 // stack still answers; host also sees a copy (e.g. Mgmt_Permit_Join_req 0x0036)
 	ezspPolicyTrustCenter             = 0x00 // TRUST_CENTER_POLICY
 	ezspPolicyBinding                 = 0x01 // BINDING_MODIFICATION_POLICY
-	ezspAllowJoins                    = 0x03 // ALLOW_JOINS | ALLOW_UNSECURED_REJOINS (EzspDecisionBitmask, as herdsman)
+	ezspDecisionV7PreconfiguredKey    = 0x01 // ≤v7 EzspDecisionId: ALLOW_PRECONFIGURED_KEY_JOINS (v7 default)
+	ezspDecisionV8AllowJoinsRejoins   = 0x03 // ≥v8 EzspDecisionBitmask: ALLOW_JOINS | ALLOW_UNSECURED_REJOINS (NCP boot default, as herdsman)
 	ezspAllowBinding                  = 0x11 // ALLOW_BINDING_MODIFICATION
 	ezspErrInvalidID                  = 0x37
 	emberSuccess                      = 0x00

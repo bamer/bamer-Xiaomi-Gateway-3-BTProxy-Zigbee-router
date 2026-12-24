@@ -390,18 +390,29 @@ func TestSetPolicyLayout(t *testing.T) {
 }
 
 func TestTrustCenterJoinPolicyLayout(t *testing.T) {
-	e, n := newPair(t, func(byte, []byte) []byte { return []byte{0} })
-	if err := e.ash.Reset(0, time.Second); err != nil {
-		t.Fatal(err)
-	}
-	e.protocol = 13
-	if err := e.SetPolicy(ezspPolicyTrustCenter, ezspAllowJoins); err != nil {
-		t.Fatal(err)
-	}
+	for _, c := range []struct {
+		protocol byte
+		decision byte
+		want     []byte
+	}{
+		// EZSP ≥8: the decision is a bitmask, 0x03 = ALLOW_JOINS | ALLOW_UNSECURED_REJOINS.
+		{13, ezspDecisionV8AllowJoinsRejoins, []byte{0, 0, 0x01, ezspSetPolicy, 0, 0, 0x03}},
+		// EZSP ≤7: the decision is an enum8 where 0x03 would decode as
+		// DISALLOW_ALL_JOINS_AND_REJOINS; the host must send 0x01 instead.
+		{7, ezspDecisionV7PreconfiguredKey, []byte{0, 0, 0xFF, 0, ezspSetPolicy, 0, 0x01}},
+	} {
+		e, n := newPair(t, func(byte, []byte) []byte { return []byte{0} })
+		if err := e.ash.Reset(0, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		e.protocol = c.protocol
+		if err := e.SetPolicy(ezspPolicyTrustCenter, c.decision); err != nil {
+			t.Fatal(err)
+		}
 
-	want := []byte{0, 0, 0x01, ezspSetPolicy, 0, 0, 0x03}
-	if got := <-n.sent; !bytes.Equal(got, want) {
-		t.Errorf("set trust-center policy\n got % x\nwant % x", got, want)
+		if got := <-n.sent; !bytes.Equal(got, c.want) {
+			t.Errorf("set trust-center policy (EZSP %d)\n got % x\nwant % x", c.protocol, got, c.want)
+		}
 	}
 }
 

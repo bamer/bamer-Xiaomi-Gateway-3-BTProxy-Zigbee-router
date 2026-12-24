@@ -377,11 +377,18 @@ func (h *zigbeeHost) bringUp() error {
 	if err := e.SetPolicy(ezspPolicyBinding, ezspAllowBinding); err != nil {
 		logf("zigbee: %v (the coordinator cannot bind to this router)", err)
 	}
-	// Do not leave the trust-center policy at its default: this router must also
-	// accept joins and rejoins with the network's preconfigured key. Without an
-	// explicit decision, a targeted permit-join can be acknowledged while a new
-	// end device still gets no association.
-	if err := e.SetPolicy(ezspPolicyTrustCenter, ezspAllowJoins); err != nil {
+	// TRUST_CENTER_POLICY only governs the trust-center role (this router is not the
+	// TC — join decisions run on the coordinator's chip, e.g. the Z2M dongle), so the
+	// value is inert here; set it to the version-correct "allow joins" decision anyway.
+	// The decision value changed shape in EZSP 8: an enum8 became a bitmask. 0x03 is
+	// ALLOW_JOINS|ALLOW_UNSECURED_REJOINS there (the NCP boot default), but on EZSP ≤7
+	// the same byte decodes as EzspDecisionId.DISALLOW_ALL_JOINS_AND_REJOINS — the
+	// exact opposite. Pick the right one per negotiated protocol.
+	tcDecision := byte(ezspDecisionV8AllowJoinsRejoins)
+	if proto < 8 {
+		tcDecision = ezspDecisionV7PreconfiguredKey
+	}
+	if err := e.SetPolicy(ezspPolicyTrustCenter, tcDecision); err != nil {
 		return fmt.Errorf("allow Zigbee joins: %w", err)
 	}
 	// Herdsman imports the well-known "ZigBeeAlliance09" transient key before every permit-join

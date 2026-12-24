@@ -43,6 +43,8 @@ const (
 	ezspGetConfigValue                = 0x52
 	ezspSetConfigValue                = 0x53
 	ezspSetPolicy                     = 0x55
+	ezspStartScan                     = 0x1A
+	ezspEnergyScanResult              = 0x48 // callback: one channel's peak RSSI
 	ezspLookupNodeID                  = 0x60
 	ezspSecurityState                 = 0x69
 	ezspInvalidCommand                = 0x58
@@ -307,6 +309,15 @@ func (e *EZSP) SetConfig(id byte, value uint16) error {
 
 func (e *EZSP) SetPolicy(id, decision byte) error {
 	_, err := e.status(fmt.Sprintf("setPolicy 0x%02X", id), ezspSetPolicy, []byte{id, decision})
+	return err
+}
+
+// StartScan starts a network/energy scan; per-channel results arrive as
+// ezspEnergyScanResult callbacks (one per masked channel).
+func (e *EZSP) StartScan(kind, duration byte, mask uint32) error {
+	b := binary.LittleEndian.AppendUint32([]byte{kind}, mask)
+	b = append(b, duration)
+	_, err := e.status("startScan", ezspStartScan, b)
 	return err
 }
 

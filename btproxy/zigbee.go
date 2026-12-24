@@ -73,20 +73,22 @@ const (
 type fatalError struct{ error }
 
 type zigbeeHost struct {
-	addr      string
-	statusFn  string
-	rejoin    bool
-	want      NetParams
-	checkNet  bool
-	ezsp      *EZSP
-	ieee      uint64
-	nwk       uint16
-	tc        uint64 // the coordinator's IEEE address (0: unknown)
-	seq       byte   // ZCL sequence numbers for frames this host starts
-	led       *gatewayLED
-	button    chan buttonAction
-	statusMu  sync.Mutex
-	lastState string
+	addr       string
+	statusFn   string
+	rejoin     bool
+	want       NetParams
+	checkNet   bool
+	ezsp       *EZSP
+	ieee       uint64
+	nwk        uint16
+	tc         uint64 // the coordinator's IEEE address (0: unknown)
+	seq        byte   // ZCL sequence numbers for frames this host starts
+	led        *gatewayLED
+	button     chan buttonAction
+	statusMu   sync.Mutex
+	lastState  string
+	energy     map[byte]int8 // energy scan results in progress
+	energyMask uint32        // channels still to report
 }
 
 func zigbeeMain(args []string) {
@@ -501,6 +503,14 @@ func (h *zigbeeHost) bringUp() error {
 	}
 	logf("zigbee: child table entries = %d", children)
 
+	// RF environment probe: per-channel peak energy, to catch local interference
+	// (WiFi, BLE) behind join failures, CCA errors and sleepy-child timeouts.
+	h.energy = map[byte]int8{}
+	h.energyMask = 0x7FFF800 // channels 11..26
+	if err := e.StartScan(0x00 /* energy */, 4, h.energyMask); err != nil {
+		debugf("zigbee: energy scan: %v", err)
+	}
+
 	h.ledBase(ledBlue) // router up, pairing closed
 	if v, err := e.ReadCounters(); err == nil {
 		logf("zigbee: counters at startup: %s", countersLine(v))
@@ -572,6 +582,23 @@ func (h *zigbeeHost) callback(cb Callback) error {
 				return fatalError{errors.New("the chip left the network")}
 			}
 			return fmt.Errorf("network down (state %d, %v)", state, err) // connect again: networkInit brings it up
+		}
+	case ezspEnergyScanResult:
+		if len(cb.Data) < 2 || h.energy == nil {
+			debugf("zigbee: energy scan: odd callback % x", cb.Data)
+			break
+		}
+		ch, rssi := cb.Data[0], int8(cb.Data[1])
+		h.energy[ch] = rssi
+		h.energyMask &^= 1 << ch
+		if h.energyMask == 0 {
+			var b strings.Builder
+			for c := byte(11); c <= 26; c++ {
+				if v, ok := h.energy[c]; ok {
+					fmt.Fprintf(&b, " %d:%d", c, v)
+				}
+			}
+			logf("zigbee: energy scan peak RSSI dBm:%s", b.String())
 		}
 	case ezspChildJoin:
 		joining := len(cb.Data) > 1 && cb.Data[1] == 1
